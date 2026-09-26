@@ -29,6 +29,16 @@ The build helper accepts toolchain paths as parameters. Prepare the upstream
 shared dictionaries/OpenCC data before packaging; the release builder never
 copies an AppData directory or personal word database into an installer.
 
+Clone this repository with `--recursive`. The release engine is librime
+`1c23358157934bd6e6d6981f0c0164f05393b497`; optional prediction modifications and
+their pinned plugin source are in `custom/librime-predict.patch` and
+`scripts/prepare-nextchar.ps1`. The local OpenCC/Marisa CMake integration change
+is retained in `custom/opencc-marisa-cmake.patch`; apply it from
+`librime/deps/opencc` when using that system-Marisa build configuration.
+Source data and attribution for the optional prediction database are documented
+in `custom/ATTRIBUTION.md`. The installer does not enable or copy this optional
+personal schema configuration.
+
 ## Release Checks
 
 Build both architectures, run renderer/configuration/IPC tests, verify clean
