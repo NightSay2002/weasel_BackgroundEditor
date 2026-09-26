@@ -66,6 +66,7 @@ end
 includes("WeaselIPC", "WeaselUI", "WeaselTSF")
 includes("test/TestBackgroundIPC")
 includes("test/TestSkin")
+includes("test/TestNotifications")
 
 if is_arch("x64") or is_arch("x86") then
   includes("RimeWithWeasel", "WeaselIPCServer", "WeaselServer", "WeaselDeployer")

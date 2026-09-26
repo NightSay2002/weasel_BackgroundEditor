@@ -1,10 +1,12 @@
 #pragma once
 #include <WeaselUI.h>
 #include <WeaselIPC.h>
+#include <WeaselNotifications.h>
 #include "SystemTraySDK.h"
 
 #include <condition_variable>
 #include <mutex>
+#include <vector>
 
 #define WM_WEASEL_TRAY_NOTIFY (WEASEL_IPC_LAST_COMMAND + 100)
 
@@ -67,6 +69,7 @@ class WeaselTrayIcon : public CSystemTray {
   // Captures the tray-relevant state and posts a refresh request to the server
   // message thread. Never calls Shell_NotifyIcon itself.
   void RequestRefresh();
+  void RequestNotification(weasel::OperationNotice notice);
   void DisableRefresh();
 
   // Runs on the server message thread (no g_api_mutex held).
@@ -74,21 +77,23 @@ class WeaselTrayIcon : public CSystemTray {
 
  protected:
   virtual void CustomizeMenu(HMENU hMenu);
+  LRESULT OnTrayNotification(WPARAM id, LPARAM event) override;
 
-  void Refresh(const WeaselTrayIconState& state);
+  virtual void Refresh(const WeaselTrayIconState& state);
+  virtual void ShowOperationNotification(weasel::OperationNotice notice);
 
   weasel::UIStyle& m_style;
   weasel::Status& m_status;
   WeaselTrayMode m_mode;
   std::wstring m_schema_zhung_icon;
   std::wstring m_schema_ascii_icon;
-  bool m_disabled;
 
   // Guarded by m_state_mutex.
   bool m_refresh_enabled = true;
   bool m_refresh_pending = false;
   bool m_refresh_in_progress = false;
   WeaselTrayIconState m_pending_state;
+  std::vector<weasel::OperationNotice> m_pending_notifications;
   std::mutex m_state_mutex;
   std::condition_variable m_state_cv;
 };

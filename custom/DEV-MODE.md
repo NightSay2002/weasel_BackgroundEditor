@@ -56,6 +56,21 @@ the user's active application.
 
 ## Verification Boundary
 
+Notification changes can be checked independently with:
+
+```powershell
+./scripts/test-notifications.ps1
+```
+
+This fully rebuilds the tested targets, checks the actual server executable with
+`/check-startup` (a message-only window without a live pipe or input sessions),
+tests the production tray queue without showing Windows notifications,
+checks operation-specific success/failure messages, and runs the real deployer
+against valid, unchanged and invalid isolated configurations. Results are saved
+under `build/dev-mode/notification-tests/results.json`. It does not install or
+restart the live service. Close settings first because the deployer uses a
+single-instance lock. Windows toast appearance itself is not visually tested.
+
 The default six scenarios cover input, Backspace, Escape and short/long/short
 rendering. Regression groups cover image/skin, horizontal/vertical geometry,
 96/144 DPI, fixed skin origins, extension, alpha preservation and IPC. Shortening

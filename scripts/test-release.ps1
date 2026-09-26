@@ -31,6 +31,9 @@ try {
   $oldUser=$env:WEASEL_TEST_USER_DIR
   try {
     $env:WEASEL_TEST_USER_DIR=$user
+    $startup=Start-Process -FilePath (Join-Path $runtime 'WeaselServer.exe') -ArgumentList '/check-startup' -WindowStyle Hidden -PassThru
+    Check ($startup.WaitForExit(30000)) 'Packaged input service startup check finishes'
+    Check ($startup.ExitCode -eq 0) 'Packaged input service creates its window without using the live pipe'
     $deploy=Start-Process -FilePath (Join-Path $runtime 'WeaselDeployer.exe') -ArgumentList '/deploy' -WindowStyle Hidden -PassThru
     Check ($deploy.WaitForExit(300000)) 'Clean isolated initial deployment finishes'
     Check ($deploy.ExitCode -eq 0) 'Clean isolated deployer returns success'

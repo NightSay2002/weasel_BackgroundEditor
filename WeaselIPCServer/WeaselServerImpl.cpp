@@ -168,6 +168,11 @@ HWND ServerImpl::Start() {
   return hwnd;
 }
 
+bool Server::CheckWindowCreation() {
+  if (!m_pImpl->Create(HWND_MESSAGE)) return false;
+  return m_pImpl->DestroyWindow() != FALSE;
+}
+
 int ServerImpl::Stop() {
   // DO NOT exit process or finalize here
   // Let WeaselServer handle this

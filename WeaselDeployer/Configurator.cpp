@@ -17,7 +17,32 @@
 #pragma warning(default : 4005)
 #include <filesystem>
 #include <fstream>
+#include <atomic>
 #include "WeaselDeployer.h"
+
+static bool IsIsolated() {
+  return GetEnvironmentVariableW(L"WEASEL_TEST_USER_DIR", NULL, 0) > 0;
+}
+
+static void NotifyResult(weasel::OperationNotice notice) {
+  if (notice == weasel::OperationNotice::None) return;
+  if (IsIsolated()) {
+    std::ofstream(WeaselUserDataPath() / L"operation-result.txt")
+        << static_cast<unsigned>(notice) << '\n';
+    return;
+  }
+  weasel::Client client;
+  if (client.Connect()) {
+    client.TrayCommand(static_cast<unsigned>(notice));
+  } else {
+    const auto message = weasel::DescribeNotice(weasel::ReadyNotice(notice, false));
+    const auto language = GetThreadUILanguage();
+    const auto text = PRIMARYLANGID(language) != LANG_CHINESE ? message.english
+        : language == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED)
+            ? message.simplified : message.traditional;
+    MessageBoxW(NULL, text, get_weasel_ime_name().c_str(), MB_OK | MB_ICONWARNING);
+  }
+}
 
 int Configurator::BackgroundSettings() {
   auto* module = rime_get_api()->find_module("levers");
@@ -27,8 +52,11 @@ int Configurator::BackgroundSettings() {
   if (!api->load_settings(settings.settings())) return 1;
   BackgroundSettingsDialog dialog(&settings);
   if (dialog.DoModal() != IDOK) return 0;
-  if (!api->save_settings(settings.settings())) return 1;
-  return UpdateWorkspace(true);
+  if (!api->save_settings(settings.settings())) {
+    NotifyResult(weasel::OperationNotice::SettingsSaveFailed);
+    return 1;
+  }
+  return UpdateWorkspace(true, dialog.AppliedNotice());
 }
 
 static void CreateFileIfNotExist(std::string filename) {
@@ -122,12 +150,14 @@ int Configurator::Run(bool installing) {
   api->custom_settings_destroy((RimeCustomSettings*)switcher_settings);
 
   if (installing || reconfigured) {
-    return UpdateWorkspace(reconfigured);
+    return UpdateWorkspace(reconfigured, reconfigured
+        ? weasel::OperationNotice::SettingsApplied
+        : weasel::OperationNotice::DeploymentFinished);
   }
   return 0;
 }
 
-int Configurator::UpdateWorkspace(bool report_errors) {
+int Configurator::UpdateWorkspace(bool report_errors, weasel::OperationNotice success) {
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
   if (!hMutex) {
     LOG(ERROR) << "Error creating WeaselDeployerMutex.";
@@ -147,27 +177,31 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   }
 
   weasel::Client client;
-  const bool isolated = GetEnvironmentVariableW(L"WEASEL_TEST_USER_DIR", NULL, 0) > 0;
+  const bool isolated = IsIsolated();
   if (!isolated && client.Connect()) {
     LOG(INFO) << "Turning WeaselServer into maintenance mode.";
     client.StartMaintenance();
   }
 
+  bool deployed = false;
   {
     RimeApi* rime = rime_get_api();
     // initialize default config, preset schemas
-    rime->deploy();
+    const bool workspace_ok = rime->deploy();
     // initialize weasel config
-    rime->deploy_config_file("weasel.yaml", "config_version");
+    const bool appearance_ok = rime->deploy_config_file("weasel.yaml", "config_version");
+    deployed = workspace_ok && appearance_ok;
   }
 
   CloseHandle(hMutex);  // should be closed before resuming service.
 
-  if (!isolated && client.Connect()) {
+  const bool connected = !isolated && client.Connect();
+  if (connected) {
     LOG(INFO) << "Resuming service.";
     client.EndMaintenance();
   }
-  return 0;
+  NotifyResult(weasel::DeploymentNotice(success, deployed, isolated || connected));
+  return deployed ? 0 : 1;
 }
 
 int Configurator::DictManagement() {
@@ -207,6 +241,7 @@ int Configurator::DictManagement() {
     LOG(INFO) << "Resuming service.";
     client.EndMaintenance();
   }
+  NotifyResult(weasel::OperationNotice::DictionaryClosed);
   return 0;
 }
 
@@ -232,14 +267,23 @@ int Configurator::SyncUserData() {
     client.StartMaintenance();
   }
 
+  bool synced = false;
   {
     RimeApi* rime = rime_get_api();
-    if (!rime->sync_user_data()) {
+    std::atomic<bool> failed{false};
+    rime->set_notification_handler(
+        [](void* state, uintptr_t, const char* type, const char* value) {
+          if (type && value && !strcmp(type, "deploy") && !strcmp(value, "failure"))
+            static_cast<std::atomic<bool>*>(state)->store(true);
+        }, &failed);
+    synced = rime->sync_user_data();
+    if (!synced) {
       LOG(ERROR) << "Error synching user data.";
-      CloseHandle(hMutex);
-      return 1;
+    } else {
+      rime->join_maintenance_thread();
+      synced = !failed.load();
     }
-    rime->join_maintenance_thread();
+    rime->set_notification_handler(nullptr, nullptr);
   }
 
   CloseHandle(hMutex);  // should be closed before resuming service.
@@ -248,5 +292,7 @@ int Configurator::SyncUserData() {
     LOG(INFO) << "Resuming service.";
     client.EndMaintenance();
   }
-  return 0;
+  NotifyResult(synced ? weasel::OperationNotice::SyncFinished
+                      : weasel::OperationNotice::SyncFailed);
+  return synced ? 0 : 1;
 }

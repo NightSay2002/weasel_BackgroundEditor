@@ -156,6 +156,7 @@ void RimeWithWeaselHandler::Initialize() {
   if (!m_isolated_snapshot && rime_api->start_maintenance(/*full_check = */ False)) {
     m_disabled = true;
     rime_api->join_maintenance_thread();
+    m_disabled = false;
   }
 
   RimeConfig config = {NULL};

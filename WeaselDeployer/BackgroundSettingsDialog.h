@@ -2,6 +2,7 @@
 #include "UIStyleSettings.h"
 #include "AppearancePresets.h"
 #include "AppearancePreview.h"
+#include <WeaselNotifications.h>
 #include <gdiplus.h>
 #include <filesystem>
 #include <memory>
@@ -10,6 +11,7 @@ class BackgroundSettingsDialog : public CDialogImpl<BackgroundSettingsDialog> {
  public:
   enum { IDD = 600 };
   explicit BackgroundSettingsDialog(UIStyleSettings* settings) : settings_(settings) {}
+  weasel::OperationNotice AppliedNotice() const { return applied_notice_; }
   BEGIN_MSG_MAP(BackgroundSettingsDialog)
     MESSAGE_HANDLER(WM_INITDIALOG, OnInit)
     MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
@@ -109,6 +111,8 @@ class BackgroundSettingsDialog : public CDialogImpl<BackgroundSettingsDialog> {
   weasel::UIStyle appearance_;
   std::wstring path_, crop_source_;
   std::array<BackgroundProfile, 4> backgrounds_;
+  std::array<std::wstring, 2> initial_images_;
+  weasel::OperationNotice applied_notice_ = weasel::OperationNotice::AppearanceApplied;
   std::array<int, 2> active_modes_ = {0, 0};
   std::vector<AppearancePreset> presets_;
   std::wstring selected_preset_;

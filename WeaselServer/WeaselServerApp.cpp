@@ -12,7 +12,7 @@ WeaselServerApp::WeaselServerApp()
 
 WeaselServerApp::~WeaselServerApp() {}
 
-int WeaselServerApp::Run() {
+int WeaselServerApp::Run(bool restarted) {
   if (!m_server.Start())
     return -1;
 
@@ -35,6 +35,10 @@ int WeaselServerApp::Run() {
   tray_icon.Create(m_server.GetHWnd());
   m_server.SetTrayRefreshCallback([this]() { tray_icon.ApplyRefresh(); });
   tray_icon.RequestRefresh();
+  tray_icon.RequestNotification(weasel::ReadyNotice(
+      restarted ? weasel::OperationNotice::ServiceRestarted
+                : weasel::OperationNotice::ServiceStarted,
+      m_handler->IsServiceReady()));
 
   int ret = m_server.Run();
 
@@ -47,6 +51,14 @@ int WeaselServerApp::Run() {
 }
 
 void WeaselServerApp::SetupMenuHandlers() {
+  for (unsigned id = static_cast<unsigned>(weasel::OperationNotice::AppearanceApplied);
+       id <= static_cast<unsigned>(weasel::OperationNotice::SyncFailed); ++id) {
+    m_server.AddMenuHandler(id, [this, id] {
+      tray_icon.RequestNotification(weasel::ReadyNotice(
+          static_cast<weasel::OperationNotice>(id), m_handler->IsServiceReady()));
+      return true;
+    });
+  }
   std::filesystem::path dir = install_dir();
   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
                           [this] { return m_server.Stop() == 0; });

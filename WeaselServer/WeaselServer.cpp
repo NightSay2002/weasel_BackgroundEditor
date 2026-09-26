@@ -62,6 +62,15 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
   hRes = _Module.Init(NULL, hInstance);
   ATLASSERT(SUCCEEDED(hRes));
 
+  if (!wcscmp(L"/check-startup", lpstrCmdLine)) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    weasel::Server server;
+    const bool ok = server.CheckWindowCreation();
+    _Module.Term();
+    ::CoUninitialize();
+    return ok ? 0 : 1;
+  }
+
   if (!wcscmp(L"/userdir", lpstrCmdLine)) {
     CreateDirectory(WeaselUserDataPath().c_str(), NULL);
     WeaselServerApp::explore(WeaselUserDataPath());
@@ -86,11 +95,13 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
 
   // command line option /q stops the running server
   bool quit = !wcscmp(L"/q", lpstrCmdLine) || !wcscmp(L"/quit", lpstrCmdLine);
+  bool restarted = false;
   // restart if already running
   {
     weasel::Client client;
     if (client.Connect())  // try to connect to running server
     {
+      restarted = true;
       client.ShutdownServer();
       if (quit)
         return 0;
@@ -117,7 +128,7 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
   try {
     WeaselServerApp app;
     RegisterApplicationRestart(NULL, 0);
-    nRet = app.Run();
+    nRet = app.Run(restarted);
   } catch (...) {
     // bad luck...
     nRet = -1;

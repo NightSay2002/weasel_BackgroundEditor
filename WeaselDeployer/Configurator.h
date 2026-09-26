@@ -1,4 +1,5 @@
 #pragma once
+#include <WeaselNotifications.h>
 
 class UIStyleSettings;
 
@@ -9,7 +10,8 @@ class Configurator {
   void Initialize();
   int Run(bool installing);
   int BackgroundSettings();
-  int UpdateWorkspace(bool report_errors = false);
+  int UpdateWorkspace(bool report_errors = false,
+                      weasel::OperationNotice success = weasel::OperationNotice::DeploymentFinished);
   int DictManagement();
   int SyncUserData();
 };

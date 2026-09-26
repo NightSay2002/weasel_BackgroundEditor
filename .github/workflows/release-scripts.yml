@@ -11,7 +11,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = @(Get-ChildItem installer/*.ps1) + @(Get-Item scripts/build-release.ps1,scripts/test-release.ps1,scripts/dev-preview.ps1)
+          $files = @(Get-ChildItem installer/*.ps1) + @(Get-Item scripts/build-release.ps1,scripts/test-release.ps1,scripts/dev-preview.ps1,scripts/test-notifications.ps1)
           foreach ($file in $files) {
             $errors = $null; $tokens = $null
             [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) | Out-Null

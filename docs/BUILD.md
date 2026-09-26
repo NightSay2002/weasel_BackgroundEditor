@@ -16,13 +16,14 @@ in sync; a renderer/IPC change must not ship with stale client DLLs.
 ## Commands
 
 ```powershell
-./scripts/build-local.ps1 -Arch x64 -Target WeaselServer
-./scripts/build-local.ps1 -Arch x64 -Target WeaselDeployer
-./scripts/build-local.ps1 -Arch x64 -Target WeaselTSF
-./scripts/build-local.ps1 -Arch x86 -Target WeaselTSF
-./scripts/build-local.ps1 -Arch x86 -Target WeaselSetup
+./scripts/build-local.ps1 -Arch x64 -Target WeaselServer -Rebuild
+./scripts/build-local.ps1 -Arch x64 -Target WeaselDeployer -Rebuild
+./scripts/build-local.ps1 -Arch x64 -Target WeaselTSF -Rebuild
+./scripts/build-local.ps1 -Arch x86 -Target WeaselTSF -Rebuild
+./scripts/build-local.ps1 -Arch x86 -Target WeaselSetup -Rebuild
 ./scripts/dev-preview.ps1
 ./scripts/build-release.ps1 -Version 0.1.0
+./scripts/test-release.ps1
 ```
 
 The build helper accepts toolchain paths as parameters. Prepare the upstream
@@ -43,8 +44,10 @@ personal schema configuration.
 
 Build both architectures, run renderer/configuration/IPC tests, verify clean
 initial deployment, and inspect the installer payload and hash manifest.
-`scripts/test-release.ps1` performs package checks without changing the installed
-input method. Windows registration and host-app input remain integration checks;
+`scripts/test-release.ps1` performs package checks, including the actual service
+executable's message-window startup, without changing the installed input method.
+Use full rebuilds for release binaries to avoid mixing stale objects.
+Windows registration and host-app input remain integration checks;
 an extraction/deployment test is not a claim of clean-VM installation coverage.
 
 The release installer and source tag are published together. Keep LICENSE.txt,

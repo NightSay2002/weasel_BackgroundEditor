@@ -105,6 +105,8 @@ LRESULT BackgroundSettingsDialog::OnInit(UINT, WPARAM, LPARAM, BOOL&) {
   settings_->ReadStyle(preview_);
   appearance_ = preview_.style();
   backgrounds_ = settings_->ReadBackgrounds(appearance_, active_modes_);
+  for (int direction = 0; direction < 2; ++direction)
+    initial_images_[direction] = backgrounds_[direction * 2 + active_modes_[direction]].image;
   active_background_ = appearance_.layout_type == weasel::UIStyle::LAYOUT_HORIZONTAL ? 1 : 0;
   CComboBox mode(GetDlgItem(612));
   for (auto label : {L"填滿（置中裁切）", L"完整顯示", L"拉伸", L"原尺寸置中"})
@@ -430,6 +432,12 @@ LRESULT BackgroundSettingsDialog::OnOK(WORD, WORD, HWND, BOOL&) {
     MessageBox(L"請先選擇字體。", L"外觀設定", MB_OK | MB_ICONWARNING); return 0;
   }
   Preview(); SaveBackgroundDraft(); auto saved = backgrounds_;
+  const int direction = appearance_.layout_type == weasel::UIStyle::LAYOUT_HORIZONTAL ? 1 : 0;
+  const auto& active = saved[direction * 2 + active_modes_[direction]];
+  const auto notice = weasel::AppearanceNotice(
+      !active.image.empty(), !initial_images_[direction].empty(),
+      active.mode == weasel::UIStyle::IMAGE_SKIN,
+      active.image_dirty || active.image != initial_images_[direction]);
   if (!ImportBackgrounds(saved)) {
     MessageBox(L"未能匯入圖片，設定尚未套用。", L"外觀設定", MB_OK | MB_ICONERROR); return 0;
   }
@@ -440,6 +448,7 @@ LRESULT BackgroundSettingsDialog::OnOK(WORD, WORD, HWND, BOOL&) {
       !settings_->SetBackgrounds(saved, active_modes_) || !settings_->SetAppearance(appearance_)) {
     MessageBox(L"未能儲存設定。", L"外觀設定", MB_OK | MB_ICONERROR); return 0;
   }
+  applied_notice_ = notice;
   EndDialog(IDOK); return 0;
 }
 

@@ -48,7 +48,7 @@ class WeaselServerApp {
  public:
   WeaselServerApp();
   ~WeaselServerApp();
-  int Run();
+  int Run(bool restarted = false);
 
  protected:
   void SetupMenuHandlers();

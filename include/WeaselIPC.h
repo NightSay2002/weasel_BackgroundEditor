@@ -158,6 +158,8 @@ class Server {
 
   // 初始化服务
   HWND Start();
+  // Creates only a message-only window; no live pipe, mutex or input sessions.
+  bool CheckWindowCreation();
   // 结束服务
   int Stop();
   // 消息循环

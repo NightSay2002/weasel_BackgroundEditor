@@ -6,18 +6,22 @@
 #include <resource.h>
 
 static UINT mode_icon[] = {IDI_ZH, IDI_ZH, IDI_EN, IDI_RELOAD};
-static const WCHAR* mode_label[] = {NULL, /*L"中文"*/ NULL, /*L"西文"*/ NULL,
-                                    L"Under maintenance"};
 
 WeaselTrayIcon::WeaselTrayIcon(weasel::UI& ui)
     : m_style(ui.style()),
       m_status(ui.status()),
       m_mode(INITIAL),
       m_schema_zhung_icon(),
-      m_schema_ascii_icon(),
-      m_disabled(false) {}
+      m_schema_ascii_icon() {}
 
 void WeaselTrayIcon::CustomizeMenu(HMENU hMenu) {}
+
+LRESULT WeaselTrayIcon::OnTrayNotification(WPARAM id, LPARAM event) {
+  if ((event == NIN_BALLOONHIDE || event == NIN_BALLOONTIMEOUT ||
+       event == NIN_BALLOONUSERCLICK) && m_mode == INITIAL)
+    RemoveIcon();
+  return CSystemTray::OnTrayNotification(id, event);
+}
 
 BOOL WeaselTrayIcon::Create(HWND hTargetWnd) {
   HMODULE hModule = GetModuleHandle(NULL);
@@ -52,18 +56,30 @@ void WeaselTrayIcon::RequestRefresh() {
   }
 }
 
+void WeaselTrayIcon::RequestNotification(weasel::OperationNotice notice) {
+  if (notice == weasel::OperationNotice::None) return;
+  std::lock_guard<std::mutex> lock(m_state_mutex);
+  if (!m_refresh_enabled) return;
+  m_pending_notifications.push_back(notice);
+  if (!::PostMessage(GetTargetWnd(), WM_WEASEL_SERVICE_NOTIFY, 0, 0))
+    m_pending_notifications.pop_back();
+}
+
 void WeaselTrayIcon::ApplyRefresh() {
   WeaselTrayIconState state;
+  std::vector<weasel::OperationNotice> notifications;
   {
     std::lock_guard<std::mutex> lock(m_state_mutex);
-    if (!m_refresh_pending || !m_refresh_enabled) {
+    if (!m_refresh_enabled || (!m_refresh_pending && m_pending_notifications.empty())) {
       return;
     }
-    state = m_pending_state;
+    if (m_refresh_pending) state = m_pending_state;
+    notifications.swap(m_pending_notifications);
     m_refresh_pending = false;
     m_refresh_in_progress = true;
   }
-  Refresh(state);
+  if (state.valid) Refresh(state);
+  for (auto notice : notifications) ShowOperationNotification(notice);
   {
     std::lock_guard<std::mutex> lock(m_state_mutex);
     m_refresh_in_progress = false;
@@ -75,18 +91,16 @@ void WeaselTrayIcon::DisableRefresh() {
   std::unique_lock<std::mutex> lock(m_state_mutex);
   m_refresh_enabled = false;
   m_refresh_pending = false;
+  m_pending_notifications.clear();
   m_state_cv.wait(lock, [this] { return !m_refresh_in_progress; });
 }
 
 void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
-  if (!state.display_tray_icon &&
-      !state.disabled)  // display notification when deploying
-  {
-    if (m_mode != INITIAL) {
+  if (!state.display_tray_icon && !state.disabled) {
+    if (m_mode != INITIAL || Visible()) {
       RemoveIcon();
       m_mode = INITIAL;
     }
-    m_disabled = false;
     return;
   }
   WeaselTrayMode mode = state.disabled     ? DISABLED
@@ -119,16 +133,21 @@ void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
         SetIcon(m_schema_zhung_icon.c_str());
     } else
       SetIcon(mode_icon[mode]);
-
-    if (mode_label[mode] && m_disabled == false) {
-      CString info;
-      info.LoadStringW(IDS_STR_UNDER_MAINTENANCE);
-      ShowBalloon(info, get_weasel_ime_name().c_str());
-      m_disabled = true;
-    }
-    if (m_mode != DISABLED)
-      m_disabled = false;
   } else if (!Visible()) {
     ShowIcon();
   }
+}
+
+void WeaselTrayIcon::ShowOperationNotification(weasel::OperationNotice notice) {
+  // Keep all Shell_NotifyIcon calls on the server message thread.
+  const auto message = weasel::DescribeNotice(notice);
+  const auto language = GetThreadUILanguage();
+  const wchar_t* text = message.english;
+  if (PRIMARYLANGID(language) == LANG_CHINESE)
+    text = language == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED)
+               ? message.simplified : message.traditional;
+  if (!text[0]) return;
+  ShowIcon();
+  ShowBalloon(text, get_weasel_ime_name().c_str(),
+              message.error ? NIIF_ERROR : NIIF_INFO);
 }

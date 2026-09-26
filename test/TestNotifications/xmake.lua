@@ -1,0 +1,10 @@
+target("TestNotifications")
+  set_default(false)
+  set_kind("binary")
+  add_files("test.cpp")
+  add_files("$(projectdir)/WeaselServer/WeaselTrayIcon.cpp",
+            "$(projectdir)/WeaselServer/SystemTraySDK.cpp")
+  add_includedirs("$(projectdir)/WeaselServer")
+  add_deps("WeaselUI", "WeaselIPC")
+  add_links("imm32", "Shcore", "msimg32", "version")
+  add_rules("subcmd")
