@@ -1,0 +1,37 @@
+# Build and Package
+
+## Requirements
+
+- Windows x64, Visual Studio 2022 C++ Build Tools with ATL/MFC and Windows SDK.
+- xmake, Boost, and the librime dependencies described in upstream INSTALL.md.
+- NSIS 3.12 for the self-contained installer.
+
+The release uses x64 Server/Deployer and x86/x64 TSF clients. Keep their versions
+in sync; a renderer/IPC change must not ship with stale client DLLs.
+
+## Commands
+
+```powershell
+./scripts/build-local.ps1 -Arch x64 -Target WeaselServer
+./scripts/build-local.ps1 -Arch x64 -Target WeaselDeployer
+./scripts/build-local.ps1 -Arch x64 -Target WeaselTSF
+./scripts/build-local.ps1 -Arch x86 -Target WeaselTSF
+./scripts/build-local.ps1 -Arch x86 -Target WeaselSetup
+./scripts/dev-preview.ps1
+./scripts/build-release.ps1 -Version 0.1.0
+```
+
+The build helper accepts toolchain paths as parameters. Prepare the upstream
+shared dictionaries/OpenCC data before packaging; the release builder never
+copies an AppData directory or personal word database into an installer.
+
+## Release Checks
+
+Build both architectures, run renderer/configuration/IPC tests, verify clean
+initial deployment, and inspect the installer payload and hash manifest.
+`scripts/test-release.ps1` performs package checks without changing the installed
+input method. Windows registration and host-app input remain integration checks;
+an extraction/deployment test is not a claim of clean-VM installation coverage.
+
+The release installer and source tag are published together. Keep LICENSE.txt,
+third-party notices and corresponding source available alongside the binaries.

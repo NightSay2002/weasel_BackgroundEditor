@@ -213,6 +213,13 @@ struct UIStyle {
   };
 
   enum LayoutAlignType { ALIGN_BOTTOM = 0, ALIGN_CENTER, ALIGN_TOP };
+  enum BackgroundImageMode {
+    IMAGE_FILL = 0,
+    IMAGE_FIT,
+    IMAGE_STRETCH,
+    IMAGE_CENTER,
+    IMAGE_SKIN
+  };
 
   // font face and font point settings
   std::wstring font_face;
@@ -237,6 +244,26 @@ struct UIStyle {
   std::wstring current_ascii_icon;
   std::wstring current_half_icon;
   std::wstring current_full_icon;
+  std::wstring background_image;
+  BackgroundImageMode background_image_mode;
+  int background_image_opacity;
+  bool separate_preedit_background;
+  int preedit_area_back_color;
+  int skin_width;
+  int skin_layout;  // 1: explicit text regions and repeated pixel seams (IPC extension).
+  int skin_height;
+  int skin_left;
+  int skin_top;
+  int skin_right;
+  int skin_bottom;
+  int skin_preedit_top;
+  int skin_preedit_bottom;
+  int skin_preedit_left;
+  int skin_preedit_right;
+  int skin_candidate_top;
+  int skin_candidate_bottom;
+  int skin_candidate_left;
+  int skin_candidate_right;
   // label format and mark_text
   std::wstring label_text_format;
   std::wstring mark_text;
@@ -313,6 +340,26 @@ struct UIStyle {
         current_ascii_icon(),
         current_half_icon(),
         current_full_icon(),
+        background_image(),
+        background_image_mode(IMAGE_FILL),
+        background_image_opacity(255),
+        separate_preedit_background(false),
+        preedit_area_back_color(0),
+        skin_width(0),
+        skin_layout(0),
+        skin_height(0),
+        skin_left(0),
+        skin_top(0),
+        skin_right(0),
+        skin_bottom(0),
+        skin_preedit_top(0),
+        skin_preedit_bottom(0),
+        skin_preedit_left(0),
+        skin_preedit_right(0),
+        skin_candidate_top(0),
+        skin_candidate_bottom(0),
+        skin_candidate_left(0),
+        skin_candidate_right(0),
         label_text_format(L"%s."),
         mark_text(),
         layout_type(LAYOUT_VERTICAL),
@@ -382,6 +429,23 @@ struct UIStyle {
         current_ascii_icon != st.current_ascii_icon ||
         current_half_icon != st.current_half_icon ||
         current_full_icon != st.current_full_icon ||
+        background_image != st.background_image ||
+        background_image_mode != st.background_image_mode ||
+        background_image_opacity != st.background_image_opacity ||
+        separate_preedit_background != st.separate_preedit_background ||
+        preedit_area_back_color != st.preedit_area_back_color ||
+        skin_layout != st.skin_layout ||
+        skin_width != st.skin_width || skin_height != st.skin_height ||
+        skin_left != st.skin_left || skin_top != st.skin_top ||
+        skin_right != st.skin_right || skin_bottom != st.skin_bottom ||
+        skin_preedit_top != st.skin_preedit_top ||
+        skin_preedit_bottom != st.skin_preedit_bottom ||
+        skin_preedit_left != st.skin_preedit_left ||
+        skin_preedit_right != st.skin_preedit_right ||
+        skin_candidate_top != st.skin_candidate_top ||
+        skin_candidate_bottom != st.skin_candidate_bottom ||
+        skin_candidate_left != st.skin_candidate_left ||
+        skin_candidate_right != st.skin_candidate_right ||
         enhanced_position != st.enhanced_position ||
         click_to_capture != st.click_to_capture ||
         label_text_format != st.label_text_format ||

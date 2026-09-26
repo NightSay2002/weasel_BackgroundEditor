@@ -2,6 +2,7 @@
 #include "UIStyleSettingsDialog.h"
 #include "UIStyleSettings.h"
 #include "Configurator.h"
+#include "BackgroundSettingsDialog.h"
 #include <WeaselUtility.h>
 
 UIStyleSettingsDialog::UIStyleSettingsDialog(UIStyleSettings* settings)
@@ -35,7 +36,8 @@ LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
   color_schemes_.Attach(GetDlgItem(IDC_COLOR_SCHEME));
   preview_.Attach(GetDlgItem(IDC_PREVIEW));
   select_font_.Attach(GetDlgItem(IDC_SELECT_FONT));
-  select_font_.EnableWindow(FALSE);
+  select_font_.SetWindowText(L"外觀設定...");
+  select_font_.EnableWindow(TRUE);
 
   Populate();
 
@@ -46,6 +48,12 @@ LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
 
 LRESULT UIStyleSettingsDialog::OnClose(UINT, WPARAM, LPARAM, BOOL&) {
   EndDialog(IDCANCEL);
+  return 0;
+}
+
+LRESULT UIStyleSettingsDialog::OnBackground(WORD, WORD, HWND, BOOL&) {
+  BackgroundSettingsDialog dialog(settings_);
+  dialog.DoModal(m_hWnd);
   return 0;
 }
 

@@ -1,0 +1,324 @@
+diff --git a/src/predict_engine.cc b/src/predict_engine.cc
+index a90fcae..527787b 100644
+--- a/src/predict_engine.cc
++++ b/src/predict_engine.cc
+@@ -105,15 +105,20 @@ PredictEngine* PredictEngineComponent::Create(const Ticket& ticket) {
+ 
+ an<PredictEngine> PredictEngineComponent::GetInstance(const Ticket& ticket) {
+   if (Schema* schema = ticket.schema) {
+-    auto found = predict_engine_by_schema_id.find(schema->schema_id());
+-    if (found != predict_engine_by_schema_id.end()) {
++    auto found = predict_engine_by_session.find(ticket.engine);
++    if (found != predict_engine_by_session.end()) {
+       if (auto instance = found->second.lock()) {
+         return instance;
+       }
+     }
+     an<PredictEngine> new_instance{Create(ticket)};
+     if (new_instance) {
+-      predict_engine_by_schema_id[schema->schema_id()] = new_instance;
++      for (auto it = predict_engine_by_session.begin();
++           it != predict_engine_by_session.end();) {
++        if (it->second.expired()) it = predict_engine_by_session.erase(it);
++        else ++it;
++      }
++      predict_engine_by_session[ticket.engine] = new_instance;
+       return new_instance;
+     }
+   }
+diff --git a/src/predict_engine.h b/src/predict_engine.h
+index ae62eeb..5d5bb67 100644
+--- a/src/predict_engine.h
++++ b/src/predict_engine.h
+@@ -8,6 +8,7 @@
+ namespace rime {
+ 
+ class Context;
++class Engine;
+ struct Segment;
+ struct Ticket;
+ class Translation;
+@@ -48,7 +49,7 @@ class PredictEngineComponent : public PredictEngine::Component {
+   an<PredictEngine> GetInstance(const Ticket& ticket);
+ 
+  protected:
+-  map<string, weak<PredictEngine>> predict_engine_by_schema_id;
++  map<Engine*, weak<PredictEngine>> predict_engine_by_session;
+   DbPool<PredictDb> db_pool_;
+ };
+ 
+diff --git a/src/predict_translator.cc b/src/predict_translator.cc
+index 5768baa..35074c6 100644
+--- a/src/predict_translator.cc
++++ b/src/predict_translator.cc
+@@ -33,7 +33,7 @@ an<Translation> PredictTranslator::Query(const string& input,
+     for (int i = 0; i < num_candidates; ++i) {
+       translation->Append(New<SimpleCandidate>("prediction", end, end,
+                                                predict_engine_->candidate(i)));
+-      if (max_candidates > 0 && i >= max_candidates)
++      if (max_candidates > 0 && i + 1 >= max_candidates)
+         break;
+     }
+     return translation;
+diff --git a/src/predictor.cc b/src/predictor.cc
+index 84190fc..a67fa8c 100644
+--- a/src/predictor.cc
++++ b/src/predictor.cc
+@@ -1,110 +1,154 @@
+ #include "predictor.h"
+-
+ #include "predict_engine.h"
+ #include <rime/candidate.h>
+ #include <rime/context.h>
+ #include <rime/engine.h>
+ #include <rime/key_event.h>
+-#include <rime/menu.h>
+-#include <rime/segmentation.h>
+-#include <rime/service.h>
+-#include <rime/translation.h>
+ #include <rime/schema.h>
+-#include <rime/dict/db_pool_impl.h>
+ 
+ namespace rime {
++namespace {
++bool HasPrediction(Context* ctx) {
++  return !ctx->composition().empty() &&
++         ctx->composition().back().HasTag("prediction");
++}
++
++// Work in Unicode characters, including supplementary-plane Han characters.
++vector<string> HanCharacters(const string& text) {
++  vector<string> result;
++  for (size_t i = 0; i < text.size();) {
++    size_t start = i;
++    unsigned char lead = text[i++];
++    int trailing = lead < 0x80 ? 0 : (lead < 0xe0 ? 1 : (lead < 0xf0 ? 2 : 3));
++    unsigned cp = lead & (trailing == 0 ? 0x7f : (0x7f >> (trailing + 1)));
++    if (i + trailing > text.size()) return {};
++    while (trailing--) {
++      unsigned char ch = text[i++];
++      if ((ch & 0xc0) != 0x80) return {};
++      cp = (cp << 6) | (ch & 0x3f);
++    }
++    if (!(cp == 0x3007 || (cp >= 0x3400 && cp <= 0x9fff) ||
++          (cp >= 0xf900 && cp <= 0xfaff) ||
++          (cp >= 0x20000 && cp <= 0x323af))) return {};
++    result.push_back(text.substr(start, i - start));
++  }
++  return result;
++}
++}  // namespace
+ 
+ Predictor::Predictor(const Ticket& ticket, an<PredictEngine> predict_engine)
+     : Processor(ticket), predict_engine_(predict_engine) {
+-  // update prediction on context change.
+-  auto* context = engine_->context();
+-  select_connection_ = context->select_notifier().connect(
+-      [this](Context* ctx) { OnSelect(ctx); });
+-  context_update_connection_ = context->update_notifier().connect(
+-      [this](Context* ctx) { OnContextUpdate(ctx); });
++  auto* ctx = engine_->context();
++  commit_connection_ = ctx->commit_notifier().connect(
++      [this](Context* context) { OnCommit(context); });
++  context_update_connection_ = ctx->update_notifier().connect(
++      [this](Context* context) { OnContextUpdate(context); });
++  option_connection_ = ctx->option_update_notifier().connect(
++      [this](Context* context, const string& option) {
++        if ((option == "ascii_mode" && context->get_option(option)) ||
++            (option == "prediction" && !context->get_option(option)))
++          Reset(context, true);
++      });
++  property_connection_ = ctx->property_update_notifier().connect(
++      [this](Context* context, const string& property) {
++        if (property == "prediction_reset") Reset(context, true);
++      });
+ }
+ 
+ Predictor::~Predictor() {
+-  select_connection_.disconnect();
++  commit_connection_.disconnect();
+   context_update_connection_.disconnect();
++  option_connection_.disconnect();
++  property_connection_.disconnect();
++}
++
++void Predictor::Reset(Context* ctx, bool clear_menu) {
++  history_.clear();
++  pending_commit_ = false;
++  iteration_counter_ = 0;
++  if (predict_engine_) predict_engine_->Clear();
++  if (clear_menu && HasPrediction(ctx)) {
++    self_updating_ = true;
++    ctx->Clear();
++    self_updating_ = false;
++  }
+ }
+ 
+-ProcessResult Predictor::ProcessKeyEvent(const KeyEvent& key_event) {
+-  if (!engine_ || !predict_engine_)
++ProcessResult Predictor::ProcessKeyEvent(const KeyEvent& key) {
++  if (!engine_ || !predict_engine_ || key.release()) return kNoop;
++  auto* ctx = engine_->context();
++  const int code = key.keycode();
++  const bool prediction = HasPrediction(ctx);
++  if (code == XK_Escape || code == XK_BackSpace) {
++    Reset(ctx, true);
++    return prediction ? kAccepted : kNoop;
++  }
++  if (key.ctrl() || key.alt() || key.super()) {
++    Reset(ctx, true);
+     return kNoop;
+-  auto keycode = key_event.keycode();
+-  if (keycode == XK_BackSpace || keycode == XK_Escape) {
+-    last_action_ = kDelete;
++  }
++  if (!prediction) return kNoop;
++  if (code == XK_space || code == XK_Return || code == XK_KP_Enter) {
++    ctx->Select(ctx->composition().back().selected_index);
++    return kAccepted;
++  }
++  if ((code >= XK_1 && code <= XK_7) ||
++      code == XK_Up || code == XK_Down || code == XK_Left || code == XK_Right ||
++      code == XK_Home || code == XK_End || code == XK_Prior || code == XK_Next ||
++      code == XK_bracketleft || code == XK_bracketright ||
++      code == XK_minus || code == XK_equal)
++    return kNoop;
++  if (code >= XK_a && code <= XK_z) {
++    // Remove the empty prediction segment before speller handles the new code.
++    self_updating_ = true;
++    ctx->Clear();
++    self_updating_ = false;
+     predict_engine_->Clear();
+-    iteration_counter_ = 0;
+-    auto* ctx = engine_->context();
+-    if (!ctx->composition().empty() &&
+-        ctx->composition().back().HasTag("prediction")) {
+-      ctx->Clear();
+-      return kAccepted;
+-    }
+-  } else {
+-    last_action_ = kUnspecified;
++    return kNoop;
+   }
++  if (code < 0xff00) Reset(ctx, true);
+   return kNoop;
+ }
+ 
+-void Predictor::OnSelect(Context* ctx) {
+-  last_action_ = kSelect;
++void Predictor::OnCommit(Context* ctx) {
++  if (!predict_engine_ || !ctx->get_option("prediction") ||
++      ctx->get_option("ascii_mode")) { Reset(ctx, false); return; }
++  auto chars = HanCharacters(ctx->GetCommitText());
++  if (chars.empty()) { Reset(ctx, false); return; }
++  if (HasPrediction(ctx)) ++iteration_counter_;
++  else iteration_counter_ = 0;
++  const int limit = predict_engine_->max_iterations();
++  if (limit > 0 && iteration_counter_ >= limit) { Reset(ctx, false); return; }
++  auto previous = HanCharacters(history_);
++  previous.insert(previous.end(), chars.begin(), chars.end());
++  history_.clear();
++  size_t start = previous.size() > 3 ? previous.size() - 3 : 0;
++  for (size_t i = start; i < previous.size(); ++i) history_ += previous[i];
++  pending_commit_ = true;
+ }
+ 
+ void Predictor::OnContextUpdate(Context* ctx) {
+-  if (self_updating_ || !predict_engine_ || !ctx ||
+-      !ctx->composition().empty() || !ctx->get_option("prediction") ||
+-      last_action_ == kDelete) {
+-    return;
+-  }
+-  LOG(INFO) << "Predictor::OnContextUpdate";
+-  if (ctx->commit_history().empty()) {
+-    PredictAndUpdate(ctx, "$");
+-    return;
+-  }
+-  auto last_commit = ctx->commit_history().back();
+-  if (last_commit.type == "punct" || last_commit.type == "raw" ||
+-      last_commit.type == "thru") {
+-    predict_engine_->Clear();
+-    iteration_counter_ = 0;
+-    return;
+-  }
+-  if (last_commit.type == "prediction") {
+-    int max_iterations = predict_engine_->max_iterations();
+-    iteration_counter_++;
+-    if (max_iterations > 0 && iteration_counter_ >= max_iterations) {
+-      predict_engine_->Clear();
+-      iteration_counter_ = 0;
+-      auto* ctx = engine_->context();
+-      if (!ctx->composition().empty() &&
+-          ctx->composition().back().HasTag("prediction")) {
+-        ctx->Clear();
+-      }
++  if (self_updating_ || !pending_commit_ || !predict_engine_ ||
++      !ctx->composition().empty() || !ctx->input().empty()) return;
++  pending_commit_ = false;
++  auto chars = HanCharacters(history_);
++  for (size_t start = 0; start < chars.size(); ++start) {
++    string query;
++    for (size_t i = start; i < chars.size(); ++i) query += chars[i];
++    if (predict_engine_->Predict(ctx, query)) {
++      predict_engine_->CreatePredictSegment(ctx);
++      self_updating_ = true;
++      ctx->update_notifier()(ctx);
++      self_updating_ = false;
+       return;
+     }
+   }
+-  PredictAndUpdate(ctx, last_commit.text);
+ }
+ 
+-void Predictor::PredictAndUpdate(Context* ctx, const string& context_query) {
+-  if (predict_engine_->Predict(ctx, context_query)) {
+-    predict_engine_->CreatePredictSegment(ctx);
+-    self_updating_ = true;
+-    ctx->update_notifier()(ctx);
+-    self_updating_ = false;
+-  }
+-}
+-
+-PredictorComponent::PredictorComponent(
+-    an<PredictEngineComponent> engine_factory)
+-    : engine_factory_(engine_factory) {}
+-
++PredictorComponent::PredictorComponent(an<PredictEngineComponent> factory)
++    : engine_factory_(factory) {}
+ PredictorComponent::~PredictorComponent() {}
+-
+ Predictor* PredictorComponent::Create(const Ticket& ticket) {
+   return new Predictor(ticket, engine_factory_->GetInstance(ticket));
+ }
+-
+ }  // namespace rime
+diff --git a/src/predictor.h b/src/predictor.h
+index 655c8cf..39e5283 100644
+--- a/src/predictor.h
++++ b/src/predictor.h
+@@ -18,18 +18,20 @@ class Predictor : public Processor {
+ 
+  protected:
+   void OnContextUpdate(Context* ctx);
+-  void OnSelect(Context* ctx);
+-  void PredictAndUpdate(Context* ctx, const string& context_query);
++  void OnCommit(Context* ctx);
++  void Reset(Context* ctx, bool clear_menu);
+ 
+  private:
+-  enum Action { kUnspecified, kSelect, kDelete };
+-  Action last_action_ = kUnspecified;
+   bool self_updating_ = false;
++  bool pending_commit_ = false;
++  string history_;
+   int iteration_counter_ = 0;  // times has been predicted
+ 
+   an<PredictEngine> predict_engine_;
+-  connection select_connection_;
++  connection commit_connection_;
+   connection context_update_connection_;
++  connection option_connection_;
++  connection property_connection_;
+ };
+ 
+ class PredictorComponent : public Predictor::Component {

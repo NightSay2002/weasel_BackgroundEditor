@@ -48,7 +48,7 @@ void HorizontalLayout::DoLayout(CDCHandle dc, PDWR pDWR) {
 
   /* Preedit */
   if (!IsInlinePreedit() && !_context.preedit.str.empty()) {
-    size = GetPreeditSize(dc, _context.preedit, pDWR->pPreeditTextFormat, pDWR);
+    size = GetPreeditSize(dc, _context.preedit, pDWR->pPreeditTextFormat, pDWR, true);
     int szx = pgw, szy = max(size.cy, pgh);
     // icon size higher then preedit text
     int yoffset = (STATUS_ICON_SIZE >= szy && ShouldDisplayStatusIcon())
@@ -259,4 +259,5 @@ void HorizontalLayout::DoLayout(CDCHandle dc, PDWR pDWR) {
   }
   // truely draw content size calculation
   _contentRect.DeflateRect(offsetX, offsetY);
+  ApplySkinLayout();
 }

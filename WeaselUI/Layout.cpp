@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "Layout.h"
+#include <SkinGeometry.h>
 using namespace weasel;
 
 Layout::Layout(const UIStyle& style,
@@ -16,7 +17,7 @@ Layout::Layout(const UIStyle& style,
       candidates_count((int)candidates.size()),
       labelFontValid(!!(_style.label_font_point > 0)),
       textFontValid(!!(_style.font_point > 0)),
-      cmtFontValid(!!(_style.comment_font_point > 0)) {
+      cmtFontValid(false) {
   if (pDWR) {
     float scale = pDWR->dpiScaleLayout;
     _style.min_width = (int)(_style.min_width * scale);
@@ -36,6 +37,28 @@ Layout::Layout(const UIStyle& style,
     _style.shadow_radius = (int)(_style.shadow_radius * scale);
     _style.shadow_offset_x = (int)(_style.shadow_offset_x * scale);
     _style.shadow_offset_y = (int)(_style.shadow_offset_y * scale);
+    _style.skin_width = (int)(_style.skin_width * scale);
+    _style.skin_height = (int)(_style.skin_height * scale);
+    _style.skin_left = (int)(_style.skin_left * scale);
+    _style.skin_top = (int)(_style.skin_top * scale);
+    _style.skin_right = (int)(_style.skin_right * scale);
+    _style.skin_bottom = (int)(_style.skin_bottom * scale);
+    _style.skin_preedit_top = (int)(_style.skin_preedit_top * scale);
+    _style.skin_preedit_bottom = (int)(_style.skin_preedit_bottom * scale);
+    _style.skin_preedit_left = (int)(_style.skin_preedit_left * scale);
+    _style.skin_preedit_right = (int)(_style.skin_preedit_right * scale);
+    _style.skin_candidate_top = (int)(_style.skin_candidate_top * scale);
+    _style.skin_candidate_bottom = (int)(_style.skin_candidate_bottom * scale);
+    _style.skin_candidate_left = (int)(_style.skin_candidate_left * scale);
+    _style.skin_candidate_right = (int)(_style.skin_candidate_right * scale);
+  }
+  preedit_padding_ = candidate_padding_ = CSize(_style.hilite_padding_x, _style.hilite_padding_y);
+  if (_style.background_image_mode == UIStyle::IMAGE_SKIN && _style.skin_layout == 1) {
+    const auto code = skin::TextPadding(skin::TextRegion(_style, true), _style.hilite_padding_x, _style.hilite_padding_y);
+    const auto list = skin::TextPadding(skin::TextRegion(_style, false), _style.hilite_padding_x, _style.hilite_padding_y);
+    preedit_padding_ = CSize(code.x, code.y);
+    candidate_padding_ = CSize(list.x, list.y);
+    _style.hilite_padding_x = list.x; _style.hilite_padding_y = list.y;
   }
   real_margin_x = ((abs(_style.margin_x) > _style.hilite_padding_x)
                        ? abs(_style.margin_x)
@@ -54,6 +77,13 @@ Layout::Layout(const UIStyle& style,
   }
   offsetX += _style.border * 2;
   offsetY += _style.border * 2;
+  if (_style.background_image_mode == UIStyle::IMAGE_SKIN)
+    offsetX = offsetY = 0;
+  if (_style.background_image_mode == UIStyle::IMAGE_SKIN && _style.skin_layout == 1) {
+    // Skin text follows its authored regions rather than the ordinary panel width.
+    _style.max_width = _style.max_height = 0;
+    _style.min_width = _style.min_height = 0;
+  }
 }
 
 GraphicsRoundRectPath::GraphicsRoundRectPath(const CRect rc,

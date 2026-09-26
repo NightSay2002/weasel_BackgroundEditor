@@ -1,0 +1,10 @@
+---
+name: test
+version: '1'
+sort: by_weight
+...
+香	a	100
+我	b	100
+唔	c	100
+港	d	100
+𠀀	e	100

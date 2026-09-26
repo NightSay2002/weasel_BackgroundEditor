@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "StandardLayout.h"
+#include <SkinGeometry.h>
 
 using namespace weasel;
 
@@ -20,7 +21,7 @@ void weasel::StandardLayout::GetTextSizeDW(
   D2D1_SIZE_F sz;
   HRESULT hr = S_OK;
 
-  if (pTextFormat == NULL) {
+  if (pTextFormat == NULL || nCount == 0) {
     lpSize->cx = 0;
     lpSize->cy = 0;
     return;
@@ -84,7 +85,8 @@ void weasel::StandardLayout::GetTextSizeDW(
 CSize StandardLayout::GetPreeditSize(CDCHandle dc,
                                      const weasel::Text& text,
                                      ComPtr<IDWriteTextFormat1> pTextFormat,
-                                     PDWR pDWR) {
+                                     PDWR pDWR,
+                                     bool reserve_code_width) {
   const std::wstring& preedit = text.str;
   const std::vector<weasel::TextAttribute>& attrs = text.attributes;
   CSize size(0, 0);
@@ -125,6 +127,28 @@ CSize StandardLayout::GetPreeditSize(CDCHandle dc,
       size.cy = height_max;
     } else
       GetTextSizeDW(preedit, preedit.length(), pTextFormat, pDWR, &size);
+  }
+  if (reserve_code_width && !preedit.empty() && pTextFormat && pDWR) {
+    // Rime's code row includes a segment separator and an unhighlighted soft
+    // cursor. Reserve their widths too, without changing the actual text range.
+    const auto width = [&](const std::wstring& value) -> LONG {
+      ComPtr<IDWriteTextLayout> layout;
+      if (FAILED(pDWR->pDWFactory->CreateTextLayout(value.c_str(), static_cast<UINT32>(value.size()),
+                   pTextFormat.Get(), 100000.0f, 100000.0f, layout.GetAddressOf()))) return 0;
+      DWRITE_TEXT_METRICS metrics{};
+      if (FAILED(layout->GetMetrics(&metrics))) return 0;
+      LONG result = static_cast<LONG>(std::ceil(metrics.widthIncludingTrailingWhitespace));
+      layout->SetMaxWidth(metrics.widthIncludingTrailingWhitespace);
+      layout->SetMaxHeight(metrics.height);
+      DWRITE_OVERHANG_METRICS overhang{};
+      if (SUCCEEDED(layout->GetOverhangMetrics(&overhang))) {
+        if (overhang.left > 0) result += static_cast<LONG>(overhang.left + 1);
+        if (overhang.right > 0) result += static_cast<LONG>(overhang.right + 1);
+      }
+      return result;
+    };
+    size.cx = (std::max)(size.cx, width(L"\u4e2d\u4e2d \u4e2d\u4e2d") + width(L"^")
+                                  + _style.hilite_spacing);
   }
   return size;
 }
@@ -375,6 +399,135 @@ void StandardLayout::UpdateStatusIconLayout(int* width, int* height) {
   }
   if (IS_FULLSCREENLAYOUT(_style))
     _statusIconRect.OffsetRect(-_style.border, -_style.border);
+}
+
+void StandardLayout::ApplySkinLayout() {
+  if (_style.background_image_mode != UIStyle::IMAGE_SKIN ||
+      _style.skin_width <= 0 || _style.skin_height <= 0)
+    return;
+
+  auto include = [](CRect& bounds, const CRect& rect) {
+    if (rect.IsRectEmpty()) return;
+    if (bounds.IsRectEmpty())
+      bounds = rect;
+    else
+      bounds.UnionRect(bounds, rect);
+  };
+  auto shift_if_present = [](CRect& rect, int x, int y) {
+    if (!rect.IsRectEmpty()) rect.OffsetRect(x, y);
+  };
+
+  CRect preedit_bounds;
+  preedit_bounds.SetRectEmpty();
+  include(preedit_bounds, _preeditRect);
+  include(preedit_bounds, _auxiliaryRect);
+
+  CRect candidate_bounds;
+  candidate_bounds.SetRectEmpty();
+  for (int i = 0; i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i)
+    include(candidate_bounds, _candidateRects[i]);
+
+  if (_style.skin_layout == 1) {
+    // Regions are independent text origins and overflow thresholds in source pixels.
+    // The geometry here also drives mouse hit testing, not only painted text.
+    const auto preedit = skin::FromInsets(_style.skin_width, _style.skin_height,
+        _style.skin_preedit_left, _style.skin_preedit_top,
+        _style.skin_preedit_right, _style.skin_preedit_bottom);
+    const auto candidate = skin::FromInsets(_style.skin_width, _style.skin_height,
+        _style.skin_candidate_left, _style.skin_candidate_top,
+        _style.skin_candidate_right, _style.skin_candidate_bottom);
+    include(preedit_bounds, _prePageRect);
+    include(preedit_bounds, _nextPageRect);
+    include(preedit_bounds, _statusIconRect);
+    const auto pp = GetPreeditPadding(), cp = GetCandidatePadding();
+    skin::Growth growth;
+    if (!preedit_bounds.IsRectEmpty())
+      skin::Include(growth, preedit, preedit_bounds.Width() + 2 * pp.cx, preedit_bounds.Height() + 2 * pp.cy);
+    if (!candidate_bounds.IsRectEmpty())
+      skin::Include(growth, candidate, candidate_bounds.Width() + 2 * cp.cx, candidate_bounds.Height() + 2 * cp.cy);
+    auto origin = [&](const skin::Region& region, const CRect& bounds, CSize padding) {
+      // These are text origins, not pixels attached to the moving end cap.
+      // Moving an origin by its own overflow cancels all newly available room.
+      return CPoint(region.left + padding.cx - bounds.left, region.top + padding.cy - bounds.top);
+    };
+    const auto p = origin(preedit, preedit_bounds, pp), c = origin(candidate, candidate_bounds, cp);
+    for (auto* rect : {&_preeditRect, &_auxiliaryRect, &_prePageRect, &_nextPageRect, &_statusIconRect})
+      shift_if_present(*rect, p.x, p.y);
+    for (int i = 0; i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i) {
+      _candidateRects[i].OffsetRect(c);
+      _candidateLabelRects[i].OffsetRect(c);
+      _candidateTextRects[i].OffsetRect(c);
+      _candidateCommentRects[i].OffsetRect(c);
+    }
+    if (candidates_count > 0 && id >= 0 && id < candidates_count) _highlightRect = _candidateRects[id];
+    _contentSize.SetSize(_style.skin_width + growth.x, _style.skin_height + growth.y);
+    _contentRect.SetRect(0, 0, _contentSize.cx, _contentSize.cy);
+    _bgRect = _contentRect;
+    return;
+  }
+
+  int preedit_height = preedit_bounds.Height();
+  if (!preedit_height && !candidate_bounds.IsRectEmpty())
+    preedit_height = candidate_bounds.Height() /
+                     (std::max)(1, candidates_count);
+
+  const int preedit_dx = preedit_bounds.IsRectEmpty()
+                             ? 0
+                             : _style.skin_preedit_left - preedit_bounds.left;
+  const int preedit_dy = preedit_bounds.IsRectEmpty()
+                             ? 0
+                             : _style.skin_preedit_top - preedit_bounds.top;
+  shift_if_present(_preeditRect, preedit_dx, preedit_dy);
+  shift_if_present(_auxiliaryRect, preedit_dx, preedit_dy);
+  shift_if_present(_statusIconRect, preedit_dx, preedit_dy);
+  shift_if_present(_prePageRect, preedit_dx, preedit_dy);
+  shift_if_present(_nextPageRect, preedit_dx, preedit_dy);
+
+  const int candidate_y = _style.skin_preedit_top + preedit_height +
+                          _style.skin_preedit_bottom +
+                          _style.skin_candidate_top;
+  const int candidate_dx = candidate_bounds.IsRectEmpty()
+                               ? 0
+                               : _style.skin_candidate_left - candidate_bounds.left;
+  const int candidate_dy = candidate_bounds.IsRectEmpty()
+                               ? 0
+                               : candidate_y - candidate_bounds.top;
+  for (int i = 0; i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i) {
+    _candidateRects[i].OffsetRect(candidate_dx, candidate_dy);
+    _candidateLabelRects[i].OffsetRect(candidate_dx, candidate_dy);
+    _candidateTextRects[i].OffsetRect(candidate_dx, candidate_dy);
+    _candidateCommentRects[i].OffsetRect(candidate_dx, candidate_dy);
+  }
+  if (candidates_count > 0 && id >= 0 && id < candidates_count)
+    _highlightRect = _candidateRects[id];
+
+  int width = _style.skin_width;
+  int height = _style.skin_height;
+  if (!preedit_bounds.IsRectEmpty())
+    width = (std::max)(width, _style.skin_preedit_left +
+                                 preedit_bounds.Width() +
+                                 _style.skin_preedit_right);
+  if (!candidate_bounds.IsRectEmpty()) {
+    width = (std::max)(width, _style.skin_candidate_left +
+                                 candidate_bounds.Width() +
+                                 _style.skin_candidate_right);
+    height = (std::max)(height, candidate_y + candidate_bounds.Height() +
+                                   _style.skin_candidate_bottom);
+  } else if (!preedit_bounds.IsRectEmpty()) {
+    height = (std::max)(height, _style.skin_preedit_top +
+                                   preedit_bounds.Height() +
+                                   _style.skin_preedit_bottom);
+  }
+  if (!_statusIconRect.IsRectEmpty()) {
+    width = (std::max)(width, static_cast<int>(_statusIconRect.right) +
+                                 _style.skin_preedit_right);
+    height = (std::max)(height, static_cast<int>(_statusIconRect.bottom) +
+                                  _style.skin_preedit_bottom);
+  }
+
+  _contentSize.SetSize(width, height);
+  _contentRect.SetRect(0, 0, width, height);
+  _bgRect = _contentRect;
 }
 
 bool StandardLayout::IsInlinePreedit() const {

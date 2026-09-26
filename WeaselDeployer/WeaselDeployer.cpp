@@ -62,6 +62,9 @@ static int Run(LPTSTR lpCmdLine) {
   Configurator configurator;
   configurator.Initialize();
 
+  if (!wcscmp(L"/background", lpCmdLine))
+    return configurator.BackgroundSettings();
+
   if (!wcscmp(L"/?", lpCmdLine) || !wcscmp(L"/help", lpCmdLine)) {
     WCHAR msg[1024] = {0};
     if (LoadString(GetModuleHandle(NULL), IDS_STR_HELP, msg,

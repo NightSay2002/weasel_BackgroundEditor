@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <WeaselIPCData.h>
 #include <WeaselUI.h>
 #include "StandardLayout.h"
@@ -7,6 +8,7 @@
 
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "msimg32.lib")
 
 using namespace weasel;
 
@@ -65,6 +67,12 @@ class WeaselPanel
   void DoPaint(CDCHandle dc);
   bool GetIsReposition() { return m_istorepos; }
   void RedrawWindow();
+  void SetPreviewHost(HWND host) { m_preview_host = host; }
+  SIZE GetPreviewSize() const { return m_preview_size; }
+  SIZE GetPreviewPreeditSize() const {
+    return m_layout ? m_layout->GetPreeditRect().Size() : SIZE{};
+  }
+  void DrawPreview(HDC dc, const RECT& bounds, POINT origin);
 
   static VOID CALLBACK OnTimer(_In_ HWND hwnd,
                                _In_ UINT uMsg,
@@ -101,6 +109,13 @@ class WeaselPanel
                 const size_t& cch,
                 const int& inColor,
                 IDWriteTextFormat1* const pTextFormat = NULL);
+  void _EnsureBackgroundImage();
+  int _GetPreeditBandExtent(const CRect& bounds);
+  int _GetBackgroundExtension(const CRect& bounds);
+  void _GetBackgroundAreas(const CRect& bounds, CRect& image, CRect& preedit);
+  void _DrawBackgroundImage(Gdiplus::Graphics& g_back,
+                            Gdiplus::GraphicsPath* clip_path,
+                            const CRect& rc);
 
   void _LayerUpdate(const CRect& rc, CDCHandle dc);
 
@@ -117,7 +132,10 @@ class WeaselPanel
                                          // vertical layout over bottom
   int m_offsety_preedit;
   int m_offsety_aux;
-  bool m_istorepos;
+  bool m_istorepos = false;
+  HWND m_preview_host = nullptr;
+  HBITMAP m_preview_bitmap = nullptr;
+  CSize m_preview_size = {0, 0};
 
   CIcon m_iconDisabled;
   CIcon m_iconEnabled;
@@ -133,6 +151,7 @@ class WeaselPanel
   ULONG_PTR _m_gdiplusToken;
 
   UINT dpi;
+  ULONGLONG font_directory_stamp_ = 0;
 
   CRect rcw;
   BYTE m_candidateCount;
@@ -149,4 +168,9 @@ class WeaselPanel
   int m_hoverIndex = -1;
   HMONITOR m_hMonitor = NULL;
   bool m_redraw_by_monitor_change = false;
+  std::wstring m_background_image_path;
+  ULONGLONG m_background_image_stamp = 0;
+  std::unique_ptr<Gdiplus::Image> m_background_image;
+  std::unique_ptr<Gdiplus::Bitmap> m_repeated_skin;
+  int m_skin_seam_x = -1, m_skin_seam_y = -1, m_skin_dpi = 0;
 };

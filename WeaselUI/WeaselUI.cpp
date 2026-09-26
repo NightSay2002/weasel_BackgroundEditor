@@ -23,7 +23,11 @@ class weasel::UIImpl {
   void Show();
   void Hide();
   void ShowWithTimeout(size_t millisec);
-  bool IsShown() const { return shown; }
+  bool IsShown() const {
+    if (!shown || !panel.IsWindow()) return false;
+    // Modal dialogs can hide an owned preview without going through UI::Hide.
+    return (panel.GetExStyle() & WS_EX_TOPMOST) || panel.IsWindowVisible();
+  }
 
   static VOID CALLBACK OnTimer(_In_ HWND hwnd,
                                _In_ UINT uMsg,
@@ -39,6 +43,12 @@ UINT_PTR UIImpl::timer = 0;
 void UIImpl::Show() {
   if (!panel.IsWindow())
     return;
+  if (!(panel.GetExStyle() & WS_EX_TOPMOST)) {
+    // Repaint the layered surface even when sample text/style are unchanged.
+    panel.RedrawWindow();
+    panel.SetWindowPos(HWND_TOP, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  }
   panel.ShowWindow(SW_SHOWNA);
   shown = true;
   if (timer) {
@@ -82,12 +92,12 @@ VOID CALLBACK UIImpl::OnTimer(_In_ HWND hwnd,
   }
 }
 
-bool UI::Create(HWND parent) {
+bool UI::Create(HWND parent, bool topmost) {
+  const DWORD ex_style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+                         WS_EX_TRANSPARENT | (topmost ? WS_EX_TOPMOST : 0);
   if (pimpl_) {
     pimpl_->panel.Create(
-        parent, 0, 0, WS_POPUP,
-        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-        0U, 0);
+        parent, 0, 0, WS_POPUP, ex_style, 0U, 0);
     return true;
   }
 
@@ -96,10 +106,26 @@ bool UI::Create(HWND parent) {
     return false;
 
   pimpl_->panel.Create(
-      parent, 0, 0, WS_POPUP,
-      WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-      0U, 0);
+      parent, 0, 0, WS_POPUP, ex_style, 0U, 0);
   return true;
+}
+
+bool UI::CreatePreview(HWND host) {
+  if (!pimpl_) pimpl_ = new UIImpl(*this);
+  pimpl_->panel.SetPreviewHost(host);
+  return Create(host, false);
+}
+
+SIZE UI::GetPreviewSize() const {
+  return pimpl_ ? pimpl_->panel.GetPreviewSize() : SIZE{};
+}
+
+SIZE UI::GetPreviewPreeditSize() const {
+  return pimpl_ ? pimpl_->panel.GetPreviewPreeditSize() : SIZE{};
+}
+
+void UI::DrawPreview(HDC dc, const RECT& bounds, POINT origin) {
+  if (pimpl_) pimpl_->panel.DrawPreview(dc, bounds, origin);
 }
 
 void UI::Destroy(bool full) {
@@ -162,9 +188,11 @@ void UI::UpdateInputPosition(RECT const& rc) {
 }
 
 void UI::Update(const Context& ctx, const Status& status) {
-  if (ctx_ == ctx && status_ == status)
+  Context visible = ctx;
+  for (auto& comment : visible.cinfo.comments) comment.clear();
+  if (ctx_ == visible && status_ == status)
     return;
-  ctx_ = ctx;
+  ctx_ = std::move(visible);
   status_ = status;
   if (style_.candidate_abbreviate_length > 0) {
     for (auto& c : ctx_.cinfo.candies) {

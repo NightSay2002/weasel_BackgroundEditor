@@ -1,0 +1,24 @@
+# keys uses real Rime input; candidates/preedit are synthetic layout fixtures.
+# Edit the sandbox copy alongside preview.yaml; watch mode reloads both.
+cases:
+  - name: actual-input
+    keys: h h
+    expect_candidates: true
+  - name: actual-backspace
+    keys: h h BackSpace
+    expect_candidates: true
+  - name: actual-cancel
+    keys: h h Escape
+    expect_empty: true
+  - name: short
+    preedit: "\u7af9\u65e5"
+    candidates: ["\u9999", "\u767d"]
+    comments: ["\u7af9\u65e5", "\u7af9\u65e5"]
+  - name: long
+    preedit: "\u7af9\u65e5\u7af9\u65e5\u7af9\u65e5"
+    candidates: ["\u9999\u6e2f\u8f38\u5165\u6cd5", "\u6587\u5b57\u6e2c\u8a66", "\u5019\u9078\u5217\u8868", "\u4fdd\u7559\u5716\u7247", "\u4e0d\u62c9\u4f38", "\u6e2c\u8a66", "\u7e2e\u77ed"]
+    comments: ["\u7af9\u65e5", "\u7af9\u65e5", "\u7af9\u65e5", "\u7af9\u65e5", "\u7af9\u65e5", "\u7af9\u65e5", "\u7af9\u65e5"]
+  - name: short-again
+    preedit: "\u7af9\u65e5"
+    candidates: ["\u9999", "\u767d"]
+    comments: ["\u7af9\u65e5", "\u7af9\u65e5"]

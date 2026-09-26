@@ -10,10 +10,13 @@ add_defines("WINDOWS")
 add_defines("MSVC")
 
 add_includedirs("$(projectdir)/include")
+add_includedirs("$(projectdir)/librime/include")
+add_includedirs("$(projectdir)/librime/dist_x64/include")
+add_includedirs("$(projectdir)/librime/src")
 -- 设置Boost库的全局路径
 boost_root = os.getenv("BOOST_ROOT")
-boost_include_path = boost_root
-boost_lib_path = boost_root .. "/stage/lib"
+boost_include_path = os.isdir(boost_root .. "/include") and (boost_root .. "/include") or boost_root
+boost_lib_path = os.isdir(boost_root .. "/lib") and (boost_root .. "/lib") or (boost_root .. "/stage/lib")
 add_includedirs(boost_include_path)
 add_linkdirs(boost_lib_path)
 add_cxflags("/utf-8 /MP /O2 /Oi /Gm- /EHsc /MT /GS /Gy /fp:precise /Zc:wchar_t /Zc:forScope /Zc:inline /external:W3 /Gd /TP")
@@ -46,10 +49,25 @@ end
 
 add_links("atls", "shell32", "advapi32", "gdi32", "user32", "uuid", "ole32")
 
+for _, component in ipairs({"atomic", "chrono", "date_time", "serialization", "thread", "wserialization"}) do
+  local libs = os.files(path.join(boost_lib_path, "boost_" .. component .. "-*.lib"))
+  for _, lib in ipairs(libs) do
+    if not lib:find("%-gd%-") then
+      add_links((path.filename(lib):gsub("%.lib$", "")))
+    end
+  end
+end
+
 includes("WeaselIPC", "WeaselUI", "WeaselTSF")
+includes("test/TestBackgroundIPC")
+includes("test/TestSkin")
 
 if is_arch("x64") or is_arch("x86") then
   includes("RimeWithWeasel", "WeaselIPCServer", "WeaselServer", "WeaselDeployer")
+  includes("test/TestSkinConfig")
+  if is_arch("x64") then
+    includes("test/WeaselDev")
+  end
 end
 
 if is_arch("x86") then
@@ -62,6 +80,7 @@ if is_mode("debug") then
 else
   add_cxflags("/GL")
   add_ldflags("/LTCG /INCREMENTAL:NO", {force = true})
+  add_shflags("/LTCG /INCREMENTAL:NO", {force = true})
 end
 
 rule("subcmd")

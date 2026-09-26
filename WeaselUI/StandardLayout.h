@@ -62,11 +62,13 @@ class StandardLayout : public Layout {
   CSize GetPreeditSize(CDCHandle dc,
                        const weasel::Text& text,
                        ComPtr<IDWriteTextFormat1> pTextFormat = NULL,
-                       PDWR pDWR = NULL);
+                       PDWR pDWR = NULL,
+                       bool reserve_code_width = false);
   bool _IsHighlightOverCandidateWindow(CRect& rc, CDCHandle& dc);
   void _PrepareRoundInfo(CDCHandle& dc);
 
   void UpdateStatusIconLayout(int* width, int* height);
+  void ApplySkinLayout();
 
   CSize _beforesz, _hilitedsz, _aftersz;
   weasel::TextRange _range;

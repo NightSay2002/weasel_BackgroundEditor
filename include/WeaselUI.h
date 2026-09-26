@@ -38,7 +38,11 @@ class UI {
   }
 
   // 创建输入法界面
-  bool Create(HWND parent);
+  bool Create(HWND parent, bool topmost = true);
+  bool CreatePreview(HWND host);
+  SIZE GetPreviewSize() const;
+  SIZE GetPreviewPreeditSize() const;
+  void DrawPreview(HDC dc, const RECT& bounds, POINT origin);
 
   // 销毁界面
   void Destroy(bool full = false);
@@ -149,6 +153,7 @@ class DirectWriteResources {
   float dpiScaleFontPoint, dpiScaleLayout;
   ComPtr<ID2D1Factory> pD2d1Factory;
   ComPtr<IDWriteFactory2> pDWFactory;
+  ComPtr<IDWriteFontCollection> pCustomFonts;
   ComPtr<ID2D1DCRenderTarget> pRenderTarget;
   ComPtr<IDWriteTextFormat1> pPreeditTextFormat;
   ComPtr<IDWriteTextFormat1> pTextFormat;

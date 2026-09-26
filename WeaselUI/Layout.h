@@ -90,6 +90,8 @@ class Layout {
   virtual CSize GetBeforeSize() = 0;
   virtual CSize GetHilitedSize() = 0;
   virtual CSize GetAfterSize() = 0;
+  CSize GetPreeditPadding() const { return preedit_padding_; }
+  CSize GetCandidatePadding() const { return candidate_padding_; }
 
   virtual std::wstring GetLabelText(const std::vector<Text>& labels,
                                     int id,
@@ -112,6 +114,7 @@ class Layout {
   UIStyle _style;
 
  protected:
+  CSize preedit_padding_, candidate_padding_;
   const Context& _context;
   const Status& _status;
   const std::vector<Text>& candidates;

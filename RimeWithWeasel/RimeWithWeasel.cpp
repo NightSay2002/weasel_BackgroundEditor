@@ -34,8 +34,9 @@ int expand_ibus_modifier(int m) {
   return (m & 0xff) | ((m & 0xff00) << 16);
 }
 
-RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
+RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui, bool isolated_snapshot)
     : m_ui(ui),
+      m_isolated_snapshot(isolated_snapshot),
       m_active_session(0),
       m_disabled(true),
       m_current_dark_mode(false),
@@ -70,6 +71,35 @@ bool _UpdateUIStyleColor(RimeConfig* config,
                          const std::string& color = std::string());
 void _LoadAppOptions(RimeConfig* config, AppOptionsByAppName& app_options);
 
+static std::wstring _ResolveResourcePath(const char* raw_path) {
+  if (!raw_path || !*raw_path)
+    return std::wstring();
+
+  std::wstring resource = u8tow(raw_path);
+  if (resource.empty())
+    return std::wstring();
+
+  std::vector<wchar_t> expanded(32768, L'\0');
+  DWORD length = ExpandEnvironmentStringsW(resource.c_str(), expanded.data(),
+                                           (DWORD)expanded.size());
+  if (length > 0 && length <= expanded.size())
+    resource.assign(expanded.data(), length - 1);
+
+  const auto user_dir = WeaselUserDataPath();
+  const auto shared_dir = WeaselSharedDataPath();
+  const fs::path candidate(resource);
+  std::error_code error;
+  if (candidate.is_absolute() && fs::is_regular_file(candidate, error))
+    return candidate.wstring();
+  if (fs::is_regular_file(user_dir / candidate, error))
+    return (user_dir / candidate).wstring();
+  if (fs::is_regular_file(shared_dir / candidate, error))
+    return (shared_dir / candidate).wstring();
+  if (fs::is_regular_file(candidate, error))
+    return fs::absolute(candidate, error).wstring();
+  return std::wstring();
+}
+
 void _RefreshTrayIcon(const RimeSessionId session_id,
                       const std::function<void()> _UpdateUICallback) {
   // Dangerous, don't touch
@@ -86,6 +116,15 @@ void _RefreshTrayIcon(const RimeSessionId session_id,
     _UpdateUICallback();
 }
 
+void LoadWeaselStyleForPreview(RimeConfig* config, UI* ui) {
+  rime_api = rime_get_api();
+  _UpdateUIStyle(config, ui, true);
+}
+
+void ApplyWeaselSchemaStyle(RimeConfig* config, UI* ui) {
+  _UpdateUIStyle(config, ui, false);
+}
+
 void RimeWithWeaselHandler::_Setup() {
   RIME_STRUCT(RimeTraits, weasel_traits);
   std::string shared_dir = wtou8(WeaselSharedDataPath().wstring());
@@ -98,21 +137,23 @@ void RimeWithWeaselHandler::_Setup() {
   weasel_traits.distribution_code_name = WEASEL_CODE_NAME;
   weasel_traits.distribution_version = WEASEL_VERSION;
   weasel_traits.app_name = "rime.weasel";
-  std::string log_dir = WeaselLogPath().u8string();
+  const auto logs = m_isolated_snapshot ? WeaselUserDataPath() / L"logs" : WeaselLogPath();
+  fs::create_directories(logs);
+  std::string log_dir = logs.u8string();
   weasel_traits.log_dir = log_dir.c_str();
   rime_api->setup(&weasel_traits);
   rime_api->set_notification_handler(&RimeWithWeaselHandler::OnNotify, this);
 }
 
 void RimeWithWeaselHandler::Initialize() {
-  m_disabled = _IsDeployerRunning();
+  m_disabled = !m_isolated_snapshot && _IsDeployerRunning();
   if (m_disabled) {
     return;
   }
 
   LOG(INFO) << "Initializing la rime.";
   rime_api->initialize(NULL);
-  if (rime_api->start_maintenance(/*full_check = */ False)) {
+  if (!m_isolated_snapshot && rime_api->start_maintenance(/*full_check = */ False)) {
     m_disabled = true;
     rime_api->join_maintenance_thread();
   }
@@ -269,6 +310,25 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   if (m_disabled)
     return FALSE;
   RimeSessionId session_id = to_session_id(ipc_id);
+  const UINT shortcut_mask = ibus::CONTROL_MASK | ibus::ALT_MASK |
+                             ibus::SUPER_MASK | ibus::HYPER_MASK |
+                             ibus::META_MASK;
+  if ((keyEvent.mask & ibus::LOCK_MASK) &&
+      !(keyEvent.mask & shortcut_mask) &&
+      keyEvent.keycode != ibus::Caps_Lock &&
+      !rime_api->get_option(session_id, "ascii_mode")) {
+    char schema_id[64] = {};
+    if (rime_api->get_current_schema(session_id, schema_id, sizeof(schema_id)) &&
+        std::string(schema_id) == "quick5") {
+      // Ignore Caps Lock for Chinese Quick codes without changing the OS state.
+      // Undo its case inversion while preserving an explicitly held Shift key.
+      if (keyEvent.keycode >= 'A' && keyEvent.keycode <= 'Z')
+        keyEvent.keycode += 'a' - 'A';
+      else if (keyEvent.keycode >= 'a' && keyEvent.keycode <= 'z')
+        keyEvent.keycode -= 'a' - 'A';
+      keyEvent.mask &= ~ibus::LOCK_MASK;
+    }
+  }
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only
@@ -354,6 +414,9 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
 
 void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
   DLOG(INFO) << "Focus out: ipc_id = " << ipc_id;
+  if (!m_disabled && to_session_id(ipc_id))
+    rime_api->set_property(to_session_id(ipc_id), "prediction_reset",
+                          std::to_string(GetTickCount64()).c_str());
   if (m_ui)
     m_ui->Hide();
   m_active_session = 0;
@@ -454,10 +517,8 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
   cinfo.labels.resize(ctx.menu.num_candidates);
   for (int i = 0; i < ctx.menu.num_candidates; ++i) {
     cinfo.candies[i].str = escape_string(u8tow(ctx.menu.candidates[i].text));
-    if (ctx.menu.candidates[i].comment) {
-      cinfo.comments[i].str =
-          escape_string(u8tow(ctx.menu.candidates[i].comment));
-    }
+    // Keep the legacy IPC vector shape, but never publish candidate annotations.
+    cinfo.comments[i].clear();
     if (RIME_STRUCT_HAS_MEMBER(ctx, ctx.select_labels) && ctx.select_labels) {
       cinfo.labels[i].str = escape_string(u8tow(ctx.select_labels[i]));
     } else if (ctx.menu.select_keys) {
@@ -562,7 +623,7 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
     return;
   _UpdateShowNotifications(&config);
   m_ui->style() = m_base_style;
-  _UpdateUIStyle(&config, m_ui, false);
+  ApplyWeaselSchemaStyle(&config, m_ui);
   SessionStatus& session_status = get_session_status(ipc_id);
   session_status.style = m_ui->style();
   UIStyle& style = session_status.style;
@@ -588,22 +649,31 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
       m_current_dark_mode ? "style/color_scheme_dark" : "style/color_scheme";
   if (rime_api->config_get_string(&config, key, buffer, BUF_SIZE))
     update_color_scheme();
+  // Apply after palette resolution; keep the saved palette and candidates intact.
+  {
+    const bool horizontal = style.layout_type == UIStyle::LAYOUT_HORIZONTAL ||
+                            style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN;
+    const char* preedit_key = horizontal ? "style/background_horizontal/preedit_background"
+                                         : "style/background_vertical/preedit_background";
+    Bool preedit_background = True;
+    RimeConfig global = {};
+    if (rime_api->config_open("weasel", &global)) {
+      rime_api->config_get_bool(&global, preedit_key, &preedit_background);
+      rime_api->config_close(&global);
+    }
+    rime_api->config_get_bool(&config, preedit_key, &preedit_background);
+    style.separate_preedit_background = preedit_background != False;
+  }
   // load schema icon start
   {
     const auto load_icon = [](RimeConfig& config, const char* key1,
                               const char* key2) {
-      const auto user_dir = WeaselUserDataPath();
-      const auto shared_dir = WeaselSharedDataPath();
       const int BUF_SIZE = 255;
       char buffer[BUF_SIZE + 1] = {0};
       if (rime_api->config_get_string(&config, key1, buffer, BUF_SIZE) ||
           (key2 != NULL &&
            rime_api->config_get_string(&config, key2, buffer, BUF_SIZE))) {
-        auto resource = u8tow(buffer);
-        if (fs::is_regular_file(user_dir / resource))
-          return (user_dir / resource).wstring();
-        else if (fs::is_regular_file(shared_dir / resource))
-          return (shared_dir / resource).wstring();
+        return _ResolveResourcePath(buffer);
       }
       return std::wstring();
     };
@@ -907,6 +977,27 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
 
     actions.push_back("style");
     body.append(L"style=").append(ss.str()).append(L"\n");
+    actions.push_back("background");
+    body.append(L"background.path=").append(session_status.style.background_image).append(L"\n");
+    body.append(L"background.mode=").append(std::to_wstring(session_status.style.background_image_mode)).append(L"\n");
+    body.append(L"background.opacity=").append(std::to_wstring(session_status.style.background_image_opacity)).append(L"\n");
+    body.append(L"background.separate_preedit=").append(session_status.style.separate_preedit_background ? L"1\n" : L"0\n");
+    body.append(L"background.preedit_area_color=").append(std::to_wstring(session_status.style.preedit_area_back_color)).append(L"\n");
+    body.append(L"background.skin_width=").append(std::to_wstring(session_status.style.skin_width)).append(L"\n");
+    body.append(L"background.skin_layout=").append(std::to_wstring(session_status.style.skin_layout)).append(L"\n");
+    body.append(L"background.skin_height=").append(std::to_wstring(session_status.style.skin_height)).append(L"\n");
+    body.append(L"background.skin_left=").append(std::to_wstring(session_status.style.skin_left)).append(L"\n");
+    body.append(L"background.skin_top=").append(std::to_wstring(session_status.style.skin_top)).append(L"\n");
+    body.append(L"background.skin_right=").append(std::to_wstring(session_status.style.skin_right)).append(L"\n");
+    body.append(L"background.skin_bottom=").append(std::to_wstring(session_status.style.skin_bottom)).append(L"\n");
+    body.append(L"background.skin_preedit_top=").append(std::to_wstring(session_status.style.skin_preedit_top)).append(L"\n");
+    body.append(L"background.skin_preedit_bottom=").append(std::to_wstring(session_status.style.skin_preedit_bottom)).append(L"\n");
+    body.append(L"background.skin_preedit_left=").append(std::to_wstring(session_status.style.skin_preedit_left)).append(L"\n");
+    body.append(L"background.skin_preedit_right=").append(std::to_wstring(session_status.style.skin_preedit_right)).append(L"\n");
+    body.append(L"background.skin_candidate_top=").append(std::to_wstring(session_status.style.skin_candidate_top)).append(L"\n");
+    body.append(L"background.skin_candidate_bottom=").append(std::to_wstring(session_status.style.skin_candidate_bottom)).append(L"\n");
+    body.append(L"background.skin_candidate_left=").append(std::to_wstring(session_status.style.skin_candidate_left)).append(L"\n");
+    body.append(L"background.skin_candidate_right=").append(std::to_wstring(session_status.style.skin_candidate_right)).append(L"\n");
     session_status.__synced = true;
   }
 
@@ -1184,6 +1275,7 @@ static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
                  "style/font_point", 0, _abs);
   _RimeGetIntStr(config, "style/comment_font_point", style.comment_font_point,
                  "style/font_point", 0, _abs);
+  style.comment_font_point = 0;
   _RimeGetIntStr(config, "style/candidate_abbreviate_length",
                  style.candidate_abbreviate_length, 0, 0, _abs);
   _RimeGetBool(config, "style/inline_preedit", initialize,
@@ -1250,6 +1342,26 @@ static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
     style.layout_type = UIStyle::LAYOUT_VERTICAL_TEXT;
   _RimeGetIntStr(config, "style/label_format", style.label_text_format);
   _RimeGetIntStr(config, "style/mark_text", style.mark_text);
+  {
+    const int BUF_SIZE = 2047;
+    char buffer[BUF_SIZE + 1] = {0};
+    if (rime_api->config_get_string(config, "style/background_image", buffer,
+                                    BUF_SIZE))
+      style.background_image = _ResolveResourcePath(buffer);
+  }
+  _RimeGetIntStr(config, "style/background_image_opacity",
+                 style.background_image_opacity);
+  style.background_image_opacity =
+      std::clamp(style.background_image_opacity, 0, 255);
+  static constexpr Array<UIStyle::BackgroundImageMode, 5> _bgImageModeArr = {
+      {{"fill", UIStyle::IMAGE_FILL},
+       {"fit", UIStyle::IMAGE_FIT},
+       {"stretch", UIStyle::IMAGE_STRETCH},
+       {"center", UIStyle::IMAGE_CENTER},
+       {"skin", UIStyle::IMAGE_SKIN}}};
+  _RimeParseStringOptWithFallback(config, "style/background_image_mode",
+                                  style.background_image_mode,
+                                  _bgImageModeArr, style.background_image_mode);
   _RimeGetIntStr(config, "style/layout/baseline", style.baseline, 0, 0, _abs);
   _RimeGetIntStr(config, "style/layout/linespacing", style.linespacing, 0, 0,
                  _abs);
@@ -1269,6 +1381,51 @@ static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
   _RimeParseStringOptWithFallback(config, "style/layout/type",
                                   style.layout_type, _layoutArr,
                                   style.layout_type);
+  // Resolve only the active layout's image; existing IPC already carries it.
+  {
+    const bool horizontal = style.layout_type == UIStyle::LAYOUT_HORIZONTAL ||
+                            style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN;
+    const std::string base = horizontal ? "style/background_horizontal/" : "style/background_vertical/";
+    const char* path = rime_api->config_get_cstring(config, (base + "path").c_str());
+    // A schema without its own image inherits the complete global skin geometry.
+    if (initialize || path) {
+      style.skin_width = style.skin_height = 0;
+      style.skin_layout = 0;
+      style.skin_left = style.skin_top = style.skin_right = style.skin_bottom = 0;
+      style.skin_preedit_top = style.skin_preedit_bottom = 0;
+      style.skin_preedit_left = style.skin_preedit_right = 0;
+      style.skin_candidate_top = style.skin_candidate_bottom = 0;
+      style.skin_candidate_left = style.skin_candidate_right = 0;
+    }
+    if (path) {
+      style.background_image = *path ? _ResolveResourcePath(path) : std::wstring();
+      int opacity = style.background_image_opacity, mode = style.background_image_mode;
+      rime_api->config_get_int(config, (base + "opacity").c_str(), &opacity);
+      rime_api->config_get_int(config, (base + "mode").c_str(), &mode);
+      style.background_image_opacity = std::clamp(opacity, 0, 255);
+      style.background_image_mode = static_cast<UIStyle::BackgroundImageMode>(std::clamp(mode, 0, 4));
+      auto skin_value = [&](const char* name, int& value) {
+        int loaded = value;
+        rime_api->config_get_int(config, (base + name).c_str(), &loaded);
+        value = (std::max)(0, loaded);
+      };
+      skin_value("skin_width", style.skin_width);
+      skin_value("skin_layout", style.skin_layout);
+      skin_value("skin_height", style.skin_height);
+      skin_value("skin_left", style.skin_left);
+      skin_value("skin_top", style.skin_top);
+      skin_value("skin_right", style.skin_right);
+      skin_value("skin_bottom", style.skin_bottom);
+      skin_value("skin_preedit_top", style.skin_preedit_top);
+      skin_value("skin_preedit_bottom", style.skin_preedit_bottom);
+      skin_value("skin_preedit_left", style.skin_preedit_left);
+      skin_value("skin_preedit_right", style.skin_preedit_right);
+      skin_value("skin_candidate_top", style.skin_candidate_top);
+      skin_value("skin_candidate_bottom", style.skin_candidate_bottom);
+      skin_value("skin_candidate_left", style.skin_candidate_left);
+      skin_value("skin_candidate_right", style.skin_candidate_right);
+    }
+  }
   // disable max_width when full screen
   if (style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN ||
       style.layout_type == UIStyle::LAYOUT_VERTICAL_FULLSCREEN) {
@@ -1390,6 +1547,8 @@ static bool _UpdateUIStyleColor(RimeConfig* config,
     COLOR("border_color", style.border_color, style.text_color);
     COLOR("hilited_text_color", style.hilited_text_color, style.text_color);
     COLOR("hilited_back_color", style.hilited_back_color, style.back_color);
+    COLOR("preedit_area_back_color", style.preedit_area_back_color,
+          style.hilited_back_color);
     COLOR("hilited_candidate_text_color", style.hilited_candidate_text_color,
           style.hilited_text_color);
     COLOR("hilited_candidate_back_color", style.hilited_candidate_back_color,

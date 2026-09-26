@@ -4,6 +4,8 @@
 #include "SwitcherSettingsDialog.h"
 #include "UIStyleSettings.h"
 #include "UIStyleSettingsDialog.h"
+#include "BackgroundSettingsDialog.h"
+
 #include "DictManagementDialog.h"
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
@@ -16,6 +18,18 @@
 #include <filesystem>
 #include <fstream>
 #include "WeaselDeployer.h"
+
+int Configurator::BackgroundSettings() {
+  auto* module = rime_get_api()->find_module("levers");
+  if (!module) return 1;
+  auto* api = reinterpret_cast<RimeLeversApi*>(module->get_api());
+  UIStyleSettings settings;
+  if (!api->load_settings(settings.settings())) return 1;
+  BackgroundSettingsDialog dialog(&settings);
+  if (dialog.DoModal() != IDOK) return 0;
+  if (!api->save_settings(settings.settings())) return 1;
+  return UpdateWorkspace(true);
+}
 
 static void CreateFileIfNotExist(std::string filename) {
   std::filesystem::path file_path = WeaselUserDataPath() / u8tow(filename);
@@ -133,7 +147,8 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   }
 
   weasel::Client client;
-  if (client.Connect()) {
+  const bool isolated = GetEnvironmentVariableW(L"WEASEL_TEST_USER_DIR", NULL, 0) > 0;
+  if (!isolated && client.Connect()) {
     LOG(INFO) << "Turning WeaselServer into maintenance mode.";
     client.StartMaintenance();
   }
@@ -148,7 +163,7 @@ int Configurator::UpdateWorkspace(bool report_errors) {
 
   CloseHandle(hMutex);  // should be closed before resuming service.
 
-  if (client.Connect()) {
+  if (!isolated && client.Connect()) {
     LOG(INFO) << "Resuming service.";
     client.EndMaintenance();
   }

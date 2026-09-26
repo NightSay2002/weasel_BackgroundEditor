@@ -56,6 +56,14 @@ void WeaselServerApp::SetupMenuHandlers() {
       ID_WEASELTRAY_SETTINGS,
       std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring()));
   m_server.AddMenuHandler(
+      ID_WEASELTRAY_BACKGROUND,
+      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/background")));
+  m_server.AddMenuHandler(ID_WEASELTRAY_RERUN_SERVICE, [dir] {
+    return (uintptr_t)ShellExecuteW(NULL, L"open",
+                                    (dir / L"WeaselServer.exe").c_str(),
+                                    NULL, dir.c_str(), SW_HIDE) > 32;
+  });
+  m_server.AddMenuHandler(
       ID_WEASELTRAY_DICT_MANAGEMENT,
       std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/dict")));
   m_server.AddMenuHandler(

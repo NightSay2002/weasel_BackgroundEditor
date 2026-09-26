@@ -1,0 +1,8 @@
+__include: test.schema:/
+schema:
+  schema_id: missing
+  name: Missing Database Test
+  version: '1'
+predictor:
+  db: intentionally-missing.db
+  max_candidates: 7

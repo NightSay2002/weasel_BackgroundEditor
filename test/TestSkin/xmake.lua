@@ -1,0 +1,8 @@
+target("TestSkin")
+  set_default(false)
+  set_kind("binary")
+  add_files("test.cpp")
+  add_includedirs("$(projectdir)/WeaselUI")
+  add_deps("WeaselUI")
+  add_links("imm32", "Shcore", "msimg32", "version")
+  add_rules("subcmd")

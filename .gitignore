@@ -51,6 +51,12 @@ release-notes.html
 *.7z
 RELEASE_CHANGELOG.md
 deps/
+# Machine-local history and legacy one-off deployment helpers.
+/README-custom.md
+/custom/TEST-RESULTS.md
+/scripts/install-custom-admin.ps1
+/scripts/update-custom-admin.ps1
+/dist/
 arm64x_wrapper/*.o
 arm64x_wrapper/*.dll
 arm64x_wrapper/*.ime

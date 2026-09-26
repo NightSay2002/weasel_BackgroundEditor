@@ -35,7 +35,7 @@ typedef std::map<DWORD, SessionStatus> SessionStatusMap;
 typedef DWORD WeaselSessionId;
 class RimeWithWeaselHandler : public weasel::RequestHandler {
  public:
-  RimeWithWeaselHandler(weasel::UI* ui);
+  RimeWithWeaselHandler(weasel::UI* ui, bool isolated_snapshot = false);
   virtual ~RimeWithWeaselHandler();
   virtual void Initialize();
   virtual void Finalize();
@@ -97,6 +97,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
 
   AppOptionsByAppName m_app_options;
   weasel::UI* m_ui;  // reference
+  bool m_isolated_snapshot;
   DWORD m_active_session;
   bool m_disabled;
   std::string m_last_schema_id;

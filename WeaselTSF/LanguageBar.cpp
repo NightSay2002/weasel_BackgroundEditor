@@ -10,12 +10,11 @@
 static const DWORD LANGBARITEMSINK_COOKIE = 0x42424242;
 
 static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
-  /* NOTE: Only limited functions are supported */
   int N = GetMenuItemCount(hMenu);
   for (int i = 0; i < N; i++) {
-    MENUITEMINFO mii;
+    MENUITEMINFO mii = {};
     mii.cbSize = sizeof(MENUITEMINFO);
-    mii.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING;
+    mii.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_SUBMENU;
     mii.dwTypeData = NULL;
     if (GetMenuItemInfo(hMenu, i, TRUE, &mii)) {
       UINT id = mii.wID;
@@ -25,9 +24,18 @@ static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
       else if (mii.fType == MFT_STRING) {
         mii.dwTypeData = (LPWSTR)malloc(sizeof(WCHAR) * (mii.cch + 1));
         mii.cch++;
-        if (GetMenuItemInfo(hMenu, i, TRUE, &mii))
-          pTfMenu->AddMenuItem(id, 0, NULL, NULL, mii.dwTypeData, mii.cch,
-                               NULL);
+        if (mii.dwTypeData && GetMenuItemInfo(hMenu, i, TRUE, &mii)) {
+          if (mii.hSubMenu) {
+            CComPtr<ITfMenu> submenu;
+            if (SUCCEEDED(pTfMenu->AddMenuItem(
+                    0xf000 + i, TF_LBMENUF_SUBMENU, NULL, NULL,
+                    mii.dwTypeData, mii.cch, &submenu)) && submenu)
+              HMENU2ITfMenu(mii.hSubMenu, submenu);
+          } else {
+            pTfMenu->AddMenuItem(id, 0, NULL, NULL, mii.dwTypeData, mii.cch,
+                                NULL);
+          }
+        }
         free(mii.dwTypeData);
       }
     }
@@ -184,7 +192,11 @@ STDAPI CLangBarItemButton::OnClick(TfLBIClick click,
 }
 
 STDAPI CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
-  HMENU menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
+  const LANGID langid = get_language_id();
+  const UINT menu_id = langid == TEXTSERVICE_LANGID_HANT ? IDR_MENU_POPUP_HANT
+                       : langid == TEXTSERVICE_LANGID_HANS ? IDR_MENU_POPUP_HANS
+                                                          : IDR_MENU_POPUP;
+  HMENU menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(menu_id));
   HMENU popupMenu = GetSubMenu(menu, 0);
   HMENU2ITfMenu(popupMenu, pMenu);
   DestroyMenu(menu);

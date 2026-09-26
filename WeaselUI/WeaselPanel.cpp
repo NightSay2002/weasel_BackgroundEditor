@@ -1,4 +1,6 @@
 #include "stdafx.h"
+#include <SkinBitmap.h>
+#include <CustomFontCollection.h>
 #include "WeaselPanel.h"
 
 #include <utility>
@@ -24,6 +26,40 @@
   ((((color & 0xff000000) >> 25) & 0xff) << 24) | (color & 0x00ffffff)
 
 #pragma comment(lib, "Shcore.lib")
+
+namespace {
+Gdiplus::RectF ComputeImageRect(const CRect& rc,
+                                Gdiplus::Image* image,
+                                UIStyle::BackgroundImageMode mode) {
+  const float dst_w = static_cast<float>(rc.Width());
+  const float dst_h = static_cast<float>(rc.Height());
+  const float src_w = static_cast<float>(image->GetWidth());
+  const float src_h = static_cast<float>(image->GetHeight());
+  if (dst_w <= 0.0f || dst_h <= 0.0f || src_w <= 0.0f || src_h <= 0.0f)
+    return Gdiplus::RectF(static_cast<float>(rc.left),
+                          static_cast<float>(rc.top), dst_w, dst_h);
+
+  if (mode == UIStyle::IMAGE_STRETCH)
+    return Gdiplus::RectF(static_cast<float>(rc.left),
+                          static_cast<float>(rc.top), dst_w, dst_h);
+
+  float draw_w = src_w;
+  float draw_h = src_h;
+  if (mode == UIStyle::IMAGE_FILL || mode == UIStyle::IMAGE_FIT) {
+    const float scale_x = dst_w / src_w;
+    const float scale_y = dst_h / src_h;
+    const float scale =
+        (mode == UIStyle::IMAGE_FILL) ? max(scale_x, scale_y)
+                                      : min(scale_x, scale_y);
+    draw_w = src_w * scale;
+    draw_h = src_h * scale;
+  }
+
+  const float left = static_cast<float>(rc.left) + (dst_w - draw_w) / 2.0f;
+  const float top = static_cast<float>(rc.top) + (dst_h - draw_h) / 2.0f;
+  return Gdiplus::RectF(left, top, draw_w, draw_h);
+}
+}  // namespace
 
 template <class t0, class t1, class t2>
 inline void LoadIconNecessary(t0& a, t1& b, t2& c, int d) {
@@ -65,6 +101,7 @@ WeaselPanel::WeaselPanel(weasel::UI& ui)
       m_sticky(false),
       dpi(96),
       hide_candidates(false),
+      m_background_image_path(),
       pDWR(ui.pdwr()),
       _UICallback(ui.uiCallback()),
       _m_gdiplusToken(0) {
@@ -93,15 +130,221 @@ WeaselPanel::WeaselPanel(weasel::UI& ui)
 }
 
 WeaselPanel::~WeaselPanel() {
+  m_repeated_skin.reset();
+  if (m_preview_bitmap) ::DeleteObject(m_preview_bitmap);
+  m_background_image.reset();
   Gdiplus::GdiplusShutdown(_m_gdiplusToken);
   delete m_layout;
   m_layout = NULL;
   // pDWR.reset();
 }
 
+void WeaselPanel::_EnsureBackgroundImage() {
+  WIN32_FILE_ATTRIBUTE_DATA info = {};
+  ULONGLONG stamp = 0;
+  if (GetFileAttributesExW(m_style.background_image.c_str(),
+                          GetFileExInfoStandard, &info))
+    stamp = (static_cast<ULONGLONG>(info.ftLastWriteTime.dwHighDateTime) << 32) |
+            info.ftLastWriteTime.dwLowDateTime;
+  if (m_background_image_path == m_style.background_image &&
+      m_background_image_stamp == stamp)
+    return;
+
+  m_background_image_path = m_style.background_image;
+  m_background_image_stamp = stamp;
+  m_repeated_skin.reset();
+  m_background_image.reset();
+  if (m_background_image_path.empty())
+    return;
+
+  Gdiplus::Image source(m_background_image_path.c_str());
+  if (source.GetLastStatus() != Gdiplus::Ok || !source.GetWidth() ||
+      !source.GetHeight() ||
+      static_cast<ULONGLONG>(source.GetWidth()) * source.GetHeight() > 32000000)
+    return;
+  auto bitmap = std::make_unique<Gdiplus::Bitmap>(
+      source.GetWidth(), source.GetHeight(), PixelFormat32bppPARGB);
+  Gdiplus::Graphics graphics(bitmap.get());
+  graphics.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+  if (graphics.DrawImage(&source, 0, 0, static_cast<INT>(source.GetWidth()),
+                         static_cast<INT>(source.GetHeight())) ==
+      Gdiplus::Ok)
+    m_background_image = std::move(bitmap);
+}
+
+int WeaselPanel::_GetPreeditBandExtent(const CRect& bounds) {
+  if (!m_style.separate_preedit_background || m_layout->IsInlinePreedit() ||
+      m_ctx.preedit.empty() || !m_candidateCount ||
+      m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT)
+    return 0;
+  const CRect code = m_layout->GetPreeditRect();
+  if (code.IsRectEmpty()) return 0;
+  CRect candidates;
+  candidates.SetRectEmpty();
+  for (int i = 0; i < m_candidateCount; ++i)
+    candidates.UnionRect(candidates, m_layout->GetCandidateRect(i));
+  if (candidates.IsRectEmpty()) return 0;
+  const int padding = (std::max)(0, DPI_SCALE(m_style.hilite_padding_y));
+  const int boundary = (std::max)(code.bottom, candidates.top - padding);
+  return std::clamp<int>(boundary - bounds.top, 0, bounds.Height());
+}
+
+int WeaselPanel::_GetBackgroundExtension(const CRect& bounds) {
+  if (m_style.background_image.empty() || m_style.background_image_opacity <= 0)
+    return 0;
+  if (m_style.background_image_mode == UIStyle::IMAGE_SKIN)
+    return 0;
+  return _GetPreeditBandExtent(bounds);
+}
+
+void WeaselPanel::_GetBackgroundAreas(const CRect& bounds, CRect& image, CRect& preedit) {
+  image = bounds; preedit.SetRectEmpty();
+  if (m_style.background_image_mode == UIStyle::IMAGE_SKIN)
+    return;
+  if (!m_style.separate_preedit_background || m_layout->IsInlinePreedit() ||
+      m_ctx.preedit.empty() || m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT)
+    return;
+  const int extension = _GetBackgroundExtension(m_layout->GetContentRect());
+  if (extension > 0) {
+    preedit = bounds;
+    if (m_istorepos) {
+      image.bottom = bounds.bottom - extension;
+      preedit.top = image.bottom;
+    } else {
+      image.top = bounds.top + extension;
+      preedit.bottom = image.top;
+    }
+    return;
+  }
+  CRect code = m_layout->GetPreeditRect();
+  if (code.IsRectEmpty()) return;
+  if (m_istorepos) code.OffsetRect(0, m_offsety_preedit);
+  preedit = bounds;
+  if (!m_candidateCount) { image.SetRectEmpty(); return; }
+
+  CRect candidates;
+  candidates.SetRectEmpty();
+  for (int i = 0; i < m_candidateCount; ++i) {
+    CRect candidate = m_layout->GetCandidateRect(i);
+    if (m_istorepos) candidate.OffsetRect(0, m_offsetys[i]);
+    candidates.UnionRect(candidates, candidate);
+  }
+  const int padding = (std::max)(0, DPI_SCALE(m_style.hilite_padding_y));
+  // Use the actual text geometry, including auto-reversed candidate windows.
+  if (code.CenterPoint().y <= candidates.CenterPoint().y) {
+    image.top = std::clamp((std::max)(code.bottom, candidates.top - padding), bounds.top, bounds.bottom);
+    preedit.bottom = image.top;
+  } else {
+    image.bottom = std::clamp((std::min)(code.top, candidates.bottom + padding), bounds.top, bounds.bottom);
+    preedit.top = image.bottom;
+  }
+}
+
+void WeaselPanel::_DrawBackgroundImage(Gdiplus::Graphics& g_back,
+                                       Gdiplus::GraphicsPath* clip_path,
+                                       const CRect& rc) {
+  if (rc.IsRectEmpty()) return;
+  _EnsureBackgroundImage();
+  if (!m_background_image || m_style.background_image_opacity <= 0)
+    return;
+
+  Gdiplus::GraphicsState state = g_back.Save();
+  const bool skin = m_style.background_image_mode == UIStyle::IMAGE_SKIN;
+  if (!skin) g_back.SetClip(clip_path);
+  g_back.SetClip(Gdiplus::Rect(rc.left, rc.top, rc.Width(), rc.Height()), Gdiplus::CombineModeIntersect);
+  g_back.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+  g_back.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+  const float opacity =
+      static_cast<float>(m_style.background_image_opacity) / 255.0f;
+  Gdiplus::ImageAttributes attributes;
+  Gdiplus::ImageAttributes* image_attributes = nullptr;
+  if (opacity < 0.999f) {
+    Gdiplus::ColorMatrix matrix = {
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, opacity, 0.0f,
+        0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    attributes.SetColorMatrix(&matrix, Gdiplus::ColorMatrixFlagsDefault,
+                              Gdiplus::ColorAdjustTypeBitmap);
+    image_attributes = &attributes;
+  }
+
+  if (skin && m_style.skin_layout == 1) {
+    if (!m_repeated_skin || m_repeated_skin->GetWidth() != rc.Width() ||
+        m_repeated_skin->GetHeight() != rc.Height() ||
+        m_skin_seam_x != m_style.skin_left || m_skin_seam_y != m_style.skin_top ||
+        m_skin_dpi != dpi) {
+      m_repeated_skin = weasel::skin::RepeatBitmap(
+          *static_cast<Gdiplus::Bitmap*>(m_background_image.get()), rc.Width(), rc.Height(),
+          m_style.skin_left, m_style.skin_top, dpi);
+      m_skin_seam_x = m_style.skin_left; m_skin_seam_y = m_style.skin_top; m_skin_dpi = dpi;
+    }
+    if (m_repeated_skin) {
+      g_back.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
+      g_back.DrawImage(m_repeated_skin.get(), Gdiplus::Rect(rc.left, rc.top, rc.Width(), rc.Height()),
+                       0, 0, rc.Width(), rc.Height(), Gdiplus::UnitPixel, image_attributes);
+    }
+  } else if (skin) {
+    const int source_width = static_cast<int>(m_background_image->GetWidth());
+    const int source_height = static_cast<int>(m_background_image->GetHeight());
+    int left = std::clamp(m_style.skin_left, 0, source_width - 1);
+    int right = std::clamp(m_style.skin_right, 0, source_width - left - 1);
+    int top = std::clamp(m_style.skin_top, 0, source_height - 1);
+    int bottom = std::clamp(m_style.skin_bottom, 0, source_height - top - 1);
+    if (!left && !right) left = right = source_width / 3;
+    if (!top && !bottom) top = bottom = source_height / 3;
+
+    int destination_left = MulDiv(left, dpi, 96);
+    int destination_right = MulDiv(right, dpi, 96);
+    int destination_top = MulDiv(top, dpi, 96);
+    int destination_bottom = MulDiv(bottom, dpi, 96);
+    if (destination_left + destination_right > rc.Width()) {
+      destination_left = rc.Width() * left / (std::max)(1, left + right);
+      destination_right = rc.Width() - destination_left;
+    }
+    if (destination_top + destination_bottom > rc.Height()) {
+      destination_top = rc.Height() * top / (std::max)(1, top + bottom);
+      destination_bottom = rc.Height() - destination_top;
+    }
+
+    const int source_x[] = {0, left, source_width - right, source_width};
+    const int source_y[] = {0, top, source_height - bottom, source_height};
+    const int destination_x[] = {rc.left, rc.left + destination_left,
+                                 rc.right - destination_right, rc.right};
+    const int destination_y[] = {rc.top, rc.top + destination_top,
+                                 rc.bottom - destination_bottom, rc.bottom};
+    for (int y = 0; y < 3; ++y) {
+      for (int x = 0; x < 3; ++x) {
+        const int source_w = source_x[x + 1] - source_x[x];
+        const int source_h = source_y[y + 1] - source_y[y];
+        const int destination_w = destination_x[x + 1] - destination_x[x];
+        const int destination_h = destination_y[y + 1] - destination_y[y];
+        if (source_w <= 0 || source_h <= 0 || destination_w <= 0 ||
+            destination_h <= 0)
+          continue;
+        g_back.DrawImage(m_background_image.get(),
+                         Gdiplus::Rect(destination_x[x], destination_y[y],
+                                      destination_w, destination_h),
+                         source_x[x], source_y[y], source_w, source_h,
+                         Gdiplus::UnitPixel, image_attributes);
+      }
+    }
+  } else {
+    const auto dest_rect = ComputeImageRect(rc, m_background_image.get(),
+                                            m_style.background_image_mode);
+    g_back.DrawImage(m_background_image.get(), dest_rect, 0.0f, 0.0f,
+                     static_cast<float>(m_background_image->GetWidth()),
+                     static_cast<float>(m_background_image->GetHeight()),
+                     Gdiplus::UnitPixel, image_attributes);
+  }
+
+  g_back.Restore(state);
+}
+
 void WeaselPanel::_ResizeWindow() {
   CDCHandle dc = GetDC();
   CSize m_size = m_layout->GetContentSize();
+  m_size.cy += _GetBackgroundExtension(m_layout->GetContentRect());
   SetWindowPos(NULL, 0, 0, m_size.cx, m_size.cy,
                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOREDRAW);
   ReleaseDC(dc);
@@ -165,6 +408,8 @@ void WeaselPanel::Refresh() {
   // only RedrawWindow if no need to hide candidates window, or
   // inline_no_candidates
   if (!hide_candidates || inline_no_candidates) {
+    const bool style_changed = m_ostyle != m_style;
+    const auto previous_fonts = font_directory_stamp_;
     _InitFontRes();
     _CreateLayout();
 
@@ -172,8 +417,9 @@ void WeaselPanel::Refresh() {
     m_layout->DoLayout(dc, pDWR);
     ReleaseDC(dc);
     _ResizeWindow();
-    _RepositionWindow();
-    if (m_ctx != m_octx) {
+    if (!m_preview_host) _RepositionWindow();
+    if (m_ctx != m_octx || style_changed || previous_fonts != font_directory_stamp_ ||
+        (m_preview_host && !m_preview_bitmap)) {
       m_octx = m_ctx;
       RedrawWindow();
     }
@@ -181,18 +427,55 @@ void WeaselPanel::Refresh() {
 }
 
 void WeaselPanel::_InitFontRes(bool forced) {
-  HMONITOR hMonitor = MonitorFromRect(m_inputPos, MONITOR_DEFAULTTONEAREST);
+  WIN32_FILE_ATTRIBUTE_DATA info = {};
+  ULONGLONG stamp = 0;
+  if (GetFileAttributesExW(fonts::Directory().c_str(),
+                          GetFileExInfoStandard, &info))
+    stamp = (static_cast<ULONGLONG>(info.ftLastWriteTime.dwHighDateTime) << 32) |
+            info.ftLastWriteTime.dwLowDateTime;
+  forced = forced || stamp != font_directory_stamp_;
+  font_directory_stamp_ = stamp;
+  HMONITOR hMonitor = m_preview_host
+      ? MonitorFromWindow(m_preview_host, MONITOR_DEFAULTTONEAREST)
+      : MonitorFromRect(m_inputPos, MONITOR_DEFAULTTONEAREST);
   UINT dpiX = 96, dpiY = 96;
   if (hMonitor)
     GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
   // prepare d2d1 resources
-  // if style changed, or dpi changed, or pDWR NULL, re-initialize directwrite
-  // resources
-  if (forced || (pDWR == NULL) || (m_ostyle != m_style) || (dpiX != dpi)) {
+  // Palette/image edits do not change text formats or the font collection.
+  const bool font_style_changed =
+      m_ostyle.font_face != m_style.font_face ||
+      m_ostyle.label_font_face != m_style.label_font_face ||
+      m_ostyle.comment_font_face != m_style.comment_font_face ||
+      m_ostyle.font_point != m_style.font_point ||
+      m_ostyle.label_font_point != m_style.label_font_point ||
+      m_ostyle.comment_font_point != m_style.comment_font_point ||
+      m_ostyle.layout_type != m_style.layout_type ||
+      m_ostyle.skin_layout != m_style.skin_layout ||
+      m_ostyle.background_image_mode != m_style.background_image_mode ||
+      m_ostyle.vertical_text_left_to_right != m_style.vertical_text_left_to_right ||
+      m_ostyle.max_width != m_style.max_width ||
+      m_ostyle.max_height != m_style.max_height ||
+      m_ostyle.linespacing != m_style.linespacing ||
+      m_ostyle.baseline != m_style.baseline ||
+      m_ostyle.antialias_mode != m_style.antialias_mode;
+  const bool skin_box_changed = m_style.background_image_mode == UIStyle::IMAGE_SKIN &&
+      m_style.skin_layout == 1 &&
+      (m_ostyle.skin_width != m_style.skin_width || m_ostyle.skin_height != m_style.skin_height ||
+       m_ostyle.skin_preedit_left != m_style.skin_preedit_left || m_ostyle.skin_preedit_top != m_style.skin_preedit_top ||
+       m_ostyle.skin_preedit_right != m_style.skin_preedit_right || m_ostyle.skin_preedit_bottom != m_style.skin_preedit_bottom ||
+       m_ostyle.skin_candidate_left != m_style.skin_candidate_left || m_ostyle.skin_candidate_top != m_style.skin_candidate_top ||
+       m_ostyle.skin_candidate_right != m_style.skin_candidate_right || m_ostyle.skin_candidate_bottom != m_style.skin_candidate_bottom ||
+       m_ostyle.hilite_padding_x != m_style.hilite_padding_x || m_ostyle.hilite_padding_y != m_style.hilite_padding_y ||
+       m_ostyle.hilite_spacing != m_style.hilite_spacing || m_ostyle.label_text_format != m_style.label_text_format);
+  if (forced || (pDWR == NULL) || font_style_changed || (dpiX != dpi)) {
     pDWR.reset();
     pDWR = std::make_shared<DirectWriteResources>(m_style, dpiX);
     pDWR->pRenderTarget->SetTextAntialiasMode(
         (D2D1_TEXT_ANTIALIAS_MODE)m_style.antialias_mode);
+  } else if (skin_box_changed) {
+    // Dragging a text box only rebuilds formats, not the factory/font collection.
+    pDWR->InitResources(m_style, dpiX);
   }
   m_ostyle = m_style;
   dpi = dpiX;
@@ -315,8 +598,7 @@ LRESULT WeaselPanel::OnLeftClickedUp(UINT uMsg,
     CRect rect = m_layout->GetCandidateRect((int)m_ctx.cinfo.highlighted);
     if (m_istorepos)
       rect.OffsetRect(0, m_offsetys[m_ctx.cinfo.highlighted]);
-    rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                     DPI_SCALE(m_style.hilite_padding_y));
+    rect.InflateRect(m_layout->GetCandidatePadding());
     if (rect.PtInRect(point)) {
       size_t i = m_ctx.cinfo.highlighted;
       if (_UICallback) {
@@ -350,8 +632,7 @@ LRESULT WeaselPanel::OnLeftClickedDown(UINT uMsg,
     CRect recth = m_layout->GetCandidateRect((int)m_ctx.cinfo.highlighted);
     if (m_istorepos)
       recth.OffsetRect(0, m_offsetys[m_ctx.cinfo.highlighted]);
-    recth.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                      DPI_SCALE(m_style.hilite_padding_y));
+    recth.InflateRect(m_layout->GetCandidatePadding());
     // capture widow
     if (recth.PtInRect(point))
       _CaptureRect(recth);
@@ -424,8 +705,7 @@ LRESULT WeaselPanel::OnLeftClickedDown(UINT uMsg,
       CRect rect = m_layout->GetCandidateRect((int)i);
       if (m_istorepos)
         rect.OffsetRect(0, m_offsetys[i]);
-      rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                       DPI_SCALE(m_style.hilite_padding_y));
+      rect.InflateRect(m_layout->GetCandidatePadding());
       if (rect.PtInRect(point)) {
         bar_scale_ = 0.8f;
         // modify highlighted
@@ -494,8 +774,7 @@ LRESULT WeaselPanel::OnMouseMove(UINT uMsg,
     CRect rect = m_layout->GetCandidateRect((int)i);
     if (m_istorepos)
       rect.OffsetRect(0, m_offsetys[i]);
-    rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                     DPI_SCALE(m_style.hilite_padding_y));
+    rect.InflateRect(m_layout->GetCandidatePadding());
     if (rect.PtInRect(point)) {
       if (i != m_ctx.cinfo.highlighted) {
         if (m_style.hover_type == UIStyle::HoverType::HILITE) {
@@ -554,8 +833,12 @@ void WeaselPanel::_HighlightText(CDCHandle& dc,
         // background
     hiliteBackPath = new GraphicsRoundRectPath(rc, radius);
 
+  const bool skin_background = type == BackType::BACKGROUND &&
+      m_style.background_image_mode == UIStyle::IMAGE_SKIN &&
+      !m_style.background_image.empty();
+
   // 必须shadow_color都是非完全透明色才做绘制, 全屏状态不绘制阴影保证响应速度
-  if (DPI_SCALE(m_style.shadow_radius) && COLORNOTTRANSPARENT(shadowColor) &&
+  if (!skin_background && DPI_SCALE(m_style.shadow_radius) && COLORNOTTRANSPARENT(shadowColor) &&
       NOT_FULLSCREENLAYOUT(m_style)) {
     CRect rect(blurMarginX + DPI_SCALE(m_style.shadow_offset_x),
                blurMarginY + DPI_SCALE(m_style.shadow_offset_y),
@@ -603,14 +886,36 @@ void WeaselPanel::_HighlightText(CDCHandle& dc,
     pBitmapDropShadow = NULL;
   }
 
-  // 必须back_color非完全透明才绘制
-  if (COLORNOTTRANSPARENT(color)) {
+  CRect image_area = rc, preedit_area;
+  preedit_area.SetRectEmpty();
+  if (type == BackType::BACKGROUND) _GetBackgroundAreas(rc, image_area, preedit_area);
+
+  // Keep the base fill and the independently colored code band separate.
+  if (!skin_background && COLORNOTTRANSPARENT(color) &&
+      (preedit_area.IsRectEmpty() || !image_area.IsRectEmpty())) {
+    const auto state = g_back.Save();
+    if (!preedit_area.IsRectEmpty())
+      g_back.SetClip(Gdiplus::Rect(image_area.left, image_area.top, image_area.Width(), image_area.Height()));
     Gdiplus::Color back_color = GDPCOLOR_FROM_COLORREF(color);
     Gdiplus::SolidBrush back_brush(back_color);
     g_back.FillPath(&back_brush, hiliteBackPath);
+    g_back.Restore(state);
+  }
+  if (type == BackType::BACKGROUND) {
+    if (!skin_background && !preedit_area.IsRectEmpty() &&
+        COLORNOTTRANSPARENT(m_style.preedit_area_back_color)) {
+      const auto state = g_back.Save();
+      g_back.SetClip(hiliteBackPath);
+      Gdiplus::SolidBrush code_brush(GDPCOLOR_FROM_COLORREF(m_style.preedit_area_back_color));
+      g_back.FillRectangle(&code_brush, preedit_area.left, preedit_area.top,
+                          preedit_area.Width(), preedit_area.Height());
+      g_back.Restore(state);
+    }
+    _DrawBackgroundImage(g_back, hiliteBackPath, image_area);
   }
   // draw border, for bordercolor not transparent and border valid
-  if (COLORNOTTRANSPARENT(bordercolor) && DPI_SCALE(m_style.border) > 0) {
+  if (!skin_background && COLORNOTTRANSPARENT(bordercolor) &&
+      DPI_SCALE(m_style.border) > 0) {
     Gdiplus::Color border_color = GDPCOLOR_FROM_COLORREF(bordercolor);
     Gdiplus::Pen gPenBorder(border_color,
                             (Gdiplus::REAL)DPI_SCALE(m_style.border));
@@ -765,8 +1070,7 @@ bool WeaselPanel::_DrawPreeditBack(const Text& text,
             rc_hi.InflateRect((STATUS_ICON_SIZE - hilitedSz.cx) / 2, 0);
         }
 
-        rc_hi.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                          DPI_SCALE(m_style.hilite_padding_y));
+        rc_hi.InflateRect(m_layout->GetPreeditPadding());
         IsToRoundStruct rd = m_layout->GetTextRoundInfo();
         if (m_istorepos) {
           std::swap(rd.IsTopLeftNeedToRound, rd.IsBottomLeftNeedToRound);
@@ -812,8 +1116,7 @@ bool WeaselPanel::_DrawCandidates(CDCHandle& dc, bool back) {
           rect.OffsetRect(0, m_offsetys[i]);
           ReconfigRoundInfo(rd, i, m_candidateCount);
         }
-        rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                         DPI_SCALE(m_style.hilite_padding_y));
+        rect.InflateRect(m_layout->GetCandidatePadding());
         _HighlightText(dc, rect, 0x00000000, m_style.candidate_shadow_color,
                        DPI_SCALE(m_style.round_corner), bkType, rd);
         drawn = true;
@@ -831,9 +1134,11 @@ bool WeaselPanel::_DrawCandidates(CDCHandle& dc, bool back) {
           rect.OffsetRect(0, m_offsetys[i]);
           ReconfigRoundInfo(rd, i, m_candidateCount);
         }
-        rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                         DPI_SCALE(m_style.hilite_padding_y));
-        _HighlightText(dc, rect, m_style.candidate_back_color, 0x00000000,
+        rect.InflateRect(m_layout->GetCandidatePadding());
+        const DWORD candidate_fill =
+            (m_background_image && m_style.background_image_opacity > 0)
+                ? 0 : m_style.candidate_back_color;
+        _HighlightText(dc, rect, candidate_fill, 0x00000000,
                        DPI_SCALE(m_style.round_corner), bkType, rd,
                        m_style.candidate_border_color);
         drawn = true;
@@ -847,8 +1152,7 @@ bool WeaselPanel::_DrawCandidates(CDCHandle& dc, bool back) {
         rect.OffsetRect(0, m_offsetys[m_hoverIndex]);
         ReconfigRoundInfo(rd, m_hoverIndex, m_candidateCount);
       }
-      rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                       DPI_SCALE(m_style.hilite_padding_y));
+      rect.InflateRect(m_layout->GetCandidatePadding());
       _HighlightText(dc, rect,
                      HALF_ALPHA_COLOR(m_style.hilited_candidate_back_color),
                      HALF_ALPHA_COLOR(m_style.hilited_candidate_shadow_color),
@@ -864,8 +1168,7 @@ bool WeaselPanel::_DrawCandidates(CDCHandle& dc, bool back) {
         rect.OffsetRect(0, m_offsetys[m_ctx.cinfo.highlighted]);
         ReconfigRoundInfo(rd, m_ctx.cinfo.highlighted, m_candidateCount);
       }
-      rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                       DPI_SCALE(m_style.hilite_padding_y));
+      rect.InflateRect(m_layout->GetCandidatePadding());
       _HighlightText(dc, rect, m_style.hilited_candidate_back_color,
                      markSt ? m_style.hilited_candidate_shadow_color : 0,
                      DPI_SCALE(m_style.round_corner), bkType, rd,
@@ -873,9 +1176,9 @@ bool WeaselPanel::_DrawCandidates(CDCHandle& dc, bool back) {
       if (m_style.mark_text.empty() &&
           COLORNOTTRANSPARENT(m_style.hilited_mark_color)) {
         int height =
-            min(rect.Height() - DPI_SCALE(m_style.hilite_padding_y) * 2,
+            min(rect.Height() - m_layout->GetCandidatePadding().cy * 2,
                 rect.Height() - DPI_SCALE(m_style.round_corner) * 2);
-        int width = min(rect.Width() - DPI_SCALE(m_style.hilite_padding_x) * 2,
+        int width = min(rect.Width() - m_layout->GetCandidatePadding().cx * 2,
                         rect.Width() - DPI_SCALE(m_style.round_corner) * 2);
         width = min(width, static_cast<int>(rect.Width() * 0.618));
         height = min(height, static_cast<int>(rect.Height() * 0.618));
@@ -956,8 +1259,7 @@ bool WeaselPanel::_DrawCandidates(CDCHandle& dc, bool back) {
         CRect rc = m_layout->GetHighlightRect();
         if (m_istorepos)
           rc.OffsetRect(0, m_offsetys[m_ctx.cinfo.highlighted]);
-        rc.InflateRect(DPI_SCALE(m_style.hilite_padding_x),
-                       DPI_SCALE(m_style.hilite_padding_y));
+        rc.InflateRect(m_layout->GetCandidatePadding());
         int vgap = m_layout->mark_height
                        ? (rc.Height() - m_layout->mark_height) / 2
                        : 0;
@@ -966,14 +1268,14 @@ bool WeaselPanel::_DrawCandidates(CDCHandle& dc, bool back) {
         CRect hlRc;
         if (m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT)
           hlRc = CRect(rc.left + hgap,
-                       rc.top + DPI_SCALE(m_style.hilite_padding_y),
+                       rc.top + m_layout->GetCandidatePadding().cy,
                        rc.left + hgap + m_layout->mark_width,
-                       rc.top + DPI_SCALE(m_style.hilite_padding_y) +
+                       rc.top + m_layout->GetCandidatePadding().cy +
                            m_layout->mark_height);
         else
-          hlRc = CRect(rc.left + DPI_SCALE(m_style.hilite_padding_x),
+          hlRc = CRect(rc.left + m_layout->GetCandidatePadding().cx,
                        rc.top + vgap,
-                       rc.left + DPI_SCALE(m_style.hilite_padding_x) +
+                       rc.left + m_layout->GetCandidatePadding().cx +
                            m_layout->mark_width,
                        rc.bottom - vgap);
         _TextOut(hlRc, m_style.mark_text.c_str(), m_style.mark_text.length(),
@@ -989,16 +1291,44 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
   // turn off WS_EX_TRANSPARENT, for better resp performance
   ModifyStyleEx(WS_EX_TRANSPARENT, WS_EX_LAYERED);
   GetClientRect(&rcw);
+  if (rcw.IsRectEmpty()) return;
   // prepare memDC
   CDCHandle hdc = ::GetDC(m_hWnd);
   CDCHandle memDC = ::CreateCompatibleDC(hdc);
-  HBITMAP memBitmap = ::CreateCompatibleBitmap(hdc, rcw.Width(), rcw.Height());
-  ::SelectObject(memDC, memBitmap);
+  HBITMAP memBitmap;
+  if (m_preview_host) {
+    // Retain the same premultiplied surface as the layered candidate window.
+    BITMAPINFO info = {};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = rcw.Width();
+    info.bmiHeader.biHeight = -rcw.Height();
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* pixels = nullptr;
+    memBitmap = ::CreateDIBSection(hdc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (pixels) ZeroMemory(pixels, static_cast<size_t>(rcw.Width()) * rcw.Height() * 4);
+  } else {
+    memBitmap = ::CreateCompatibleBitmap(hdc, rcw.Width(), rcw.Height());
+  }
+  if (!memDC || !memBitmap) {
+    if (memBitmap) ::DeleteObject(memBitmap);
+    if (memDC) ::DeleteDC(memDC);
+    ReleaseDC(hdc);
+    return;
+  }
+  HGDIOBJ oldBitmap = ::SelectObject(memDC, memBitmap);
   ReleaseDC(hdc);
+  {
+    Gdiplus::Graphics clear(memDC);
+    clear.Clear(Gdiplus::Color(0, 0, 0, 0));
+  }
   bool drawn = false;
   if (!hide_candidates) {
     CRect auxrc = m_layout->GetAuxiliaryRect();
     CRect preeditrc = m_layout->GetPreeditRect();
+    const int background_extension =
+        _GetBackgroundExtension(m_layout->GetContentRect());
     if (m_istorepos) {
       CRect* rects = new CRect[m_candidateCount];
       int* btmys = new int[m_candidateCount];
@@ -1009,7 +1339,8 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
       if (m_candidateCount) {
         if (!m_layout->IsInlinePreedit() && !m_ctx.preedit.str.empty())
           m_offsety_preedit =
-              rects[m_candidateCount - 1].bottom - preeditrc.bottom;
+              rects[m_candidateCount - 1].bottom - preeditrc.bottom +
+              background_extension;
         if (!m_ctx.aux.str.empty())
           m_offsety_aux = rects[m_candidateCount - 1].bottom - auxrc.bottom;
       } else {
@@ -1038,6 +1369,7 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
     if ((!m_ctx.empty() && !m_style.inline_preedit) ||
         (m_style.inline_preedit && (m_candidateCount || !m_ctx.aux.empty()))) {
       CRect backrc = m_layout->GetContentRect();
+      backrc.bottom += background_extension;
       _HighlightText(memDC, backrc, m_style.back_color, m_style.shadow_color,
                      DPI_SCALE(m_style.round_corner_ex), BackType::BACKGROUND,
                      IsToRoundStruct(), m_style.border_color);
@@ -1110,11 +1442,35 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
     if (!drawn)
       ShowWindow(SW_HIDE);
   }
-  _LayerUpdate(rcw, memDC);
+  if (m_preview_host) {
+    ::SelectObject(memDC, oldBitmap);
+    if (m_preview_bitmap) ::DeleteObject(m_preview_bitmap);
+    m_preview_bitmap = memBitmap;
+    m_preview_size = rcw.Size();
+    ::InvalidateRect(m_preview_host, nullptr, FALSE);
+  } else {
+    _LayerUpdate(rcw, memDC);
+    ::SelectObject(memDC, oldBitmap);
+    ::DeleteObject(memBitmap);
+  }
 
   // clean objs
   ::DeleteDC(memDC);
-  ::DeleteObject(memBitmap);
+}
+
+void WeaselPanel::DrawPreview(HDC dc, const RECT& bounds, POINT origin) {
+  if (!m_preview_bitmap || m_preview_size.cx <= 0 || m_preview_size.cy <= 0) return;
+  const int saved = ::SaveDC(dc);
+  ::IntersectClipRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom);
+  HDC source = ::CreateCompatibleDC(dc);
+  HGDIOBJ old = ::SelectObject(source, m_preview_bitmap);
+  BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  // The renderer already applied monitor DPI. Copy at 1:1, clipping only the viewport.
+  ::AlphaBlend(dc, origin.x, origin.y, m_preview_size.cx, m_preview_size.cy,
+               source, 0, 0, m_preview_size.cx, m_preview_size.cy, blend);
+  ::SelectObject(source, old);
+  ::DeleteDC(source);
+  ::RestoreDC(dc, saved);
 }
 
 // 由于某些软件并不依赖 WM_PAINT 消息来重绘，在消息循环中直接忽略掉了 WM_PAINT
@@ -1158,6 +1514,8 @@ LRESULT WeaselPanel::OnDestroy(UINT uMsg,
   m_sticky = false;
   delete m_layout;
   m_layout = NULL;
+  if (m_preview_bitmap) ::DeleteObject(m_preview_bitmap);
+  m_preview_bitmap = nullptr;
   return 0;
 }
 
@@ -1275,7 +1633,7 @@ void WeaselPanel::_RepositionWindow(const bool& adj) {
     if (DPI_SCALE(m_style.shadow_radius) &&
         DPI_SCALE(m_style.shadow_offset_y) > 0)
       y -= DPI_SCALE(m_style.shadow_offset_y);
-    m_istorepos = (m_style.vertical_auto_reverse &&
+    m_istorepos = (m_style.vertical_auto_reverse && m_style.background_image_mode != UIStyle::IMAGE_SKIN &&
                    m_style.layout_type == UIStyle::LAYOUT_VERTICAL);
     if (DPI_SCALE(m_style.shadow_radius) > 0)
       y += (DPI_SCALE(m_style.shadow_offset_y) < 0 ||
@@ -1287,8 +1645,11 @@ void WeaselPanel::_RepositionWindow(const bool& adj) {
     y = rcWorkArea.top;  // over workarea top
   // memorize adjusted position (to avoid window bouncing on height change)
   m_inputPos.bottom = y;
-  SetWindowPos(HWND_TOPMOST, x, y, 0, 0,
-               SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+  // Embedded previews must retain their owner's normal stacking order.
+  const bool topmost = (GetExStyle() & WS_EX_TOPMOST) != 0;
+  SetWindowPos(topmost ? HWND_TOPMOST : NULL, x, y, 0, 0,
+               SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW |
+                   (topmost ? 0 : SWP_NOZORDER));
 }
 
 void WeaselPanel::_TextOut(const CRect& rc,

@@ -4,6 +4,11 @@
 #include <WeaselUtility.h>
 
 fs::path WeaselUserDataPath() {
+  // Process-local test isolation; never modifies the registered user directory.
+  wchar_t test_dir[32768] = {};
+  const DWORD test_length = GetEnvironmentVariableW(L"WEASEL_TEST_USER_DIR", test_dir, _countof(test_dir));
+  if (test_length > 0 && test_length < _countof(test_dir) && fs::path(test_dir).is_absolute())
+    return fs::path(test_dir);
   WCHAR _path[MAX_PATH] = {0};
   const WCHAR KEY[] = L"Software\\Rime\\Weasel";
   HKEY hKey;

@@ -1,0 +1,15 @@
+patch:
+  engine/processors/@before 0: predictor
+  engine/translators/@before 0: predict_translator
+  switches/@next:
+    name: prediction
+    states: [關閉聯想, 開啟聯想]
+    reset: 1
+  predictor/db: predict-hk.db
+  predictor/max_candidates: 7
+  predictor/max_iterations: 0
+  key_binder/bindings/+:
+    - { accept: bracketleft, send: Page_Up, when: has_menu }
+    - { accept: bracketright, send: Page_Down, when: has_menu }
+    - { accept: minus, send: Page_Up, when: has_menu }
+    - { accept: equal, send: Page_Down, when: has_menu }
