@@ -1,0 +1,20 @@
+name: Release script syntax
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  syntax:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse installer and release scripts
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem installer/*.ps1) + @(Get-Item scripts/build-release.ps1,scripts/test-release.ps1,scripts/dev-preview.ps1)
+          foreach ($file in $files) {
+            $errors = $null; $tokens = $null
+            [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+            Write-Output "PASS $($file.Name)"
+          }

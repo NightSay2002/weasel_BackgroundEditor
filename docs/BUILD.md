@@ -5,6 +5,10 @@
 - Windows x64, Visual Studio 2022 C++ Build Tools with ATL/MFC and Windows SDK.
 - xmake, Boost, and the librime dependencies described in upstream INSTALL.md.
 - NSIS 3.12 for the self-contained installer.
+- Microsoft's signed x86/x64 VC++ 2015-2022 redistributables under
+  `deps/vcredist/vc_redist.x86.exe` and `vc_redist.x64.exe` (official download
+  links and license notice: `installer/REDISTRIBUTABLES.md`). The builder checks
+  Authenticode before bundling them; OpenMP's VCOMP140 dependency requires both.
 
 The release uses x64 Server/Deployer and x86/x64 TSF clients. Keep their versions
 in sync; a renderer/IPC change must not ship with stale client DLLs.

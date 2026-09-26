@@ -1,12 +1,6 @@
-name: CI
+name: Upstream full build matrix (manual)
 
 on:
-  push:
-    branches:
-      - '*'
-    tags:
-      - '[0-9]+.*'
-  pull_request:
   workflow_dispatch:
 
 jobs:

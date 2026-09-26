@@ -26,7 +26,7 @@ int WeaselServerApp::Run() {
     win_sparkle_set_lang("zh-CN");
   else
     win_sparkle_set_lang("en");
-  win_sparkle_init();
+  // Fork releases are delivered through the project page, not upstream feeds.
   m_ui.Create(m_server.GetHWnd());
 
   m_handler->Initialize();
@@ -42,7 +42,6 @@ int WeaselServerApp::Run() {
   m_handler->Finalize();
   m_ui.Destroy();
   tray_icon.RemoveIcon();
-  win_sparkle_cleanup();
 
   return ret;
 }

@@ -362,7 +362,11 @@ int register_text_service(const std::wstring& tsf_path,
   shExInfo.hInstApp = 0;
   if (ShellExecuteExW(&shExInfo)) {
     WaitForSingleObject(shExInfo.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    const BOOL queried = GetExitCodeProcess(shExInfo.hProcess, &exit_code);
     CloseHandle(shExInfo.hProcess);
+    if (!queried || exit_code != 0)
+      return 1;
   } else {
     WCHAR msg[100];
     CString str;

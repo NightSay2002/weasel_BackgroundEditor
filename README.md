@@ -2,7 +2,7 @@
 
 **把喜歡的圖片，變成每天打字的風景。**
 
-[下載一鍵安裝包](https://github.com/NightSay2002/weasel_BackgroundEditor/releases/latest) · [回報問題](https://github.com/NightSay2002/weasel_BackgroundEditor/issues)
+[下載一鍵安裝包](https://github.com/NightSay2002/weasel_BackgroundEditor/releases) · [回報問題](https://github.com/NightSay2002/weasel_BackgroundEditor/issues)
 
 在 [小狼毫 / Rime](https://github.com/rime/weasel) 上加入視覺化外觀編輯器。不必手寫配色檔，也不需要 `skin.ini`。
 
@@ -18,11 +18,13 @@
 
 ## 開始使用
 
-1. 到 **[Releases](https://github.com/NightSay2002/weasel_BackgroundEditor/releases/latest)** 下載 `Weasel-BackgroundEditor-*-Setup.exe`。
+1. 到 **[Releases](https://github.com/NightSay2002/weasel_BackgroundEditor/releases)** 下載 `Weasel-BackgroundEditor-*-Setup.exe`。
 2. 執行安裝包並允許 Windows 管理員確認。
-3. 從小狼毫選單或開始功能表開啟 **外觀設定**，選圖、調整、套用。
+3. 從小狼毫選單開啟 **外觀設定**，或從開始功能表選擇 **Weasel Background Editor → Appearance Settings**，選圖、調整、套用。
 
 適用於 **Windows 10 / 11 x64**，包含 32 位元應用程式輸入元件。更新後請重新開啟正在使用輸入法的應用程式。
+
+目前為 **預覽版**。封裝、隔離首次部署與繪圖測試已通過；完整全新 Windows 安裝／解除安裝驗證仍待完成。
 
 安裝不覆寫既有的個人詞庫、圖片或外觀配置。不附個人圖片與第三方角色皮膚。安裝包尚未數位簽署，請只從本專案 Releases 下載並核對 SHA-256；不要停用防毒軟體。
 

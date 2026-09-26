@@ -13,7 +13,7 @@ if(!$boost){$boost=Join-Path (Split-Path $root -Parent) "vcpkg\installed\$Arch-w
 $dev=$DeveloperCommand
 if(!$dev){
   $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-  $vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+  $vs=& $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
   if(!$vs){throw 'Visual Studio C++ tools not found. Install VS 2022 with ATL/MFC.'}
   $dev=Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
 }
