@@ -28,7 +28,9 @@ function Assert-NoLinks([string]$path) {
   }
 }
 function Invoke-Native([string]$exe,[string]$arguments,[int]$timeout=120000,[int[]]$successCodes=@(0)) {
-  $p=Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+  # Registration can prompt on a clean machine. Never hide its dialogs.
+  $window=if((Split-Path $exe -Leaf) -in 'WeaselSetup.exe','WeaselDeployer.exe'){'Normal'}else{'Hidden'}
+  $p=Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory (Split-Path $exe -Parent) -WindowStyle $window -PassThru
   if(!$p.WaitForExit($timeout)){throw "Timed out; process was not forcibly terminated: $exe (PID $($p.Id))"}
   if($p.ExitCode -notin $successCodes){throw "Process returned $($p.ExitCode): $exe"}
   if($p.ExitCode -eq 3010){Write-Output 'Windows restart required by the Visual C++ runtime; no automatic restart will occur.'}
@@ -103,9 +105,18 @@ try {
     elseif($null -ne $settings.Hant -and !$settings.Hant){$Profile='hans'}
     Elevate 'Admin'
     $installed=$true
-    Invoke-Native (Join-Path $destination 'WeaselDeployer.exe') '/deploy' 300000
     $userDir=$settings.RimeUserDir
     if(!$userDir){$userDir=Join-Path $env:APPDATA 'Rime'}
+    # The server is deliberately stopped here. Deploy offline so the deployer
+    # does not wait for a tray notification from a service that is not running.
+    # Limit the override to this process and its unelevated deployer child.
+    $notice=Join-Path $userDir 'operation-result.txt'
+    try {
+      if(!(Test-Path -LiteralPath $notice)){$env:WEASEL_TEST_USER_DIR=$userDir}
+      Invoke-Native (Join-Path $destination 'WeaselDeployer.exe') '/deploy' 300000
+    } finally {
+      $env:WEASEL_TEST_USER_DIR=$null
+    }
     if(!(Test-Path -LiteralPath (Join-Path $userDir 'build\weasel.yaml'))){throw 'Initial configuration deployment failed'}
     Start-Process -FilePath (Join-Path $destination 'WeaselServer.exe') -WindowStyle Hidden | Out-Null
     $stopped=$false

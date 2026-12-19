@@ -4,7 +4,7 @@
 
 [下載安裝包](https://github.com/NightSay2002/weasel_BackgroundEditor/releases/latest) · [建置新版](docs/BUILD.md) · [回報問題](https://github.com/NightSay2002/weasel_BackgroundEditor/issues)
 
-> **版本提示**　以下介紹的是 `master` 的新版預設。已發佈的 **v0.1.0** 未內建這套速成與聯想設定。下載時請確認版本及發行說明。
+> **v0.2.0** 起內建速成、香港粵語聯想和直排背景。升級時會保留個人設定，若仍使用原來的輸入方案，按 **F4** 即可切換至速成。
 
 ## 速成與粵語聯想
 
