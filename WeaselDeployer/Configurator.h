@@ -1,6 +1,9 @@
 #pragma once
 #include <WeaselNotifications.h>
 
+#include <string>
+#include <vector>
+
 class UIStyleSettings;
 
 class Configurator {
@@ -13,5 +16,6 @@ class Configurator {
   int UpdateWorkspace(bool report_errors = false,
                       weasel::OperationNotice success = weasel::OperationNotice::DeploymentFinished);
   int DictManagement();
+  int DictManagement(const std::vector<std::wstring>& args);
   int SyncUserData();
 };

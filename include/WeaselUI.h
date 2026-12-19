@@ -53,6 +53,7 @@ class UI {
   void ShowWithTimeout(size_t millisec);
   bool IsCountingDown() const;
   bool IsShown() const;
+  HWND hwnd() const;
 
   // 重绘界面
   void Refresh();

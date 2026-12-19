@@ -40,6 +40,10 @@ class weasel::UIImpl {
 
 UINT_PTR UIImpl::timer = 0;
 
+HWND UI::hwnd() const {
+  return pimpl_ ? pimpl_->panel.m_hWnd : nullptr;
+}
+
 void UIImpl::Show() {
   if (!panel.IsWindow())
     return;

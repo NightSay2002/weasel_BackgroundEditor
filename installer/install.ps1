@@ -50,7 +50,7 @@ function Verify-Package {
     if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $entry.SHA256){throw "Package checksum failed: $($entry.Path)"}
     $seen[$entry.Path]=$true
   }
-  foreach($name in 'WeaselServer.exe','WeaselDeployer.exe','WeaselSetup.exe','weasel.dll','weaselx64.dll','rime.dll','install.ps1','release.json','data\default.yaml','data\weasel.yaml','redist\vc_redist.x64.exe','redist\vc_redist.x86.exe'){
+  foreach($name in 'WeaselServer.exe','WeaselDeployer.exe','WeaselSetup.exe','weasel.dll','weaselx64.dll','rime.dll','install.ps1','WeaselLanguageProfile.ps1','release.json','data\default.yaml','data\weasel.yaml','redist\vc_redist.x64.exe','redist\vc_redist.x86.exe'){
     if(!$seen.ContainsKey($name)){throw "Missing required package file: $name"}
   }
   foreach($file in Get-ChildItem -LiteralPath $package -Recurse -File){

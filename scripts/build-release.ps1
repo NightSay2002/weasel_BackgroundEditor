@@ -27,6 +27,7 @@ Copy-Item -LiteralPath (Join-Path $root 'LICENSE.txt'),(Join-Path $root 'README.
 Copy-Item -LiteralPath (Join-Path $root 'custom\ATTRIBUTION.md') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'custom\licenses') -Destination $stage -Recurse
 Copy-Item -LiteralPath (Join-Path $root 'installer\install.ps1') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $root 'WeaselSetup\WeaselLanguageProfile.ps1') -Destination $stage
 New-Item -ItemType Directory -Path (Join-Path $stage 'redist') | Out-Null
 foreach($arch in 'x64','x86'){
   $redist=Join-Path $root "deps\vcredist\vc_redist.$arch.exe"

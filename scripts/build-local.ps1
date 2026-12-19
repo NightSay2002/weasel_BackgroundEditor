@@ -25,7 +25,7 @@ if (!(Test-Path $xmake)) { throw "xmake not found: $xmake" }
 Push-Location $root
 try {
   $rebuildFlag=if($Rebuild){'-r'}else{''}
-  $command = '"{0}" -arch={1} -host_arch=x64 && set "BOOST_ROOT={2}" && set "WEASEL_ROOT={3}" && set "VERSION_MAJOR=0" && set "VERSION_MINOR=17" && set "VERSION_PATCH=4" && set "WEASEL_VERSION=0.17.4" && set "WEASEL_BUILD=1" && set "FILE_VERSION=0.17.4.1" && set "PRODUCT_VERSION=0.17.4.1-custom" && "{4}" f --vs=2022 -a {1} -m release && "{4}" build {5} {6}' -f $dev,$Arch,$boost,$root,$xmake,$rebuildFlag,$Target
+  $command = '"{0}" -arch={1} -host_arch=x64 && set "BOOST_ROOT={2}" && set "WEASEL_ROOT={3}" && set "VERSION_MAJOR=0" && set "VERSION_MINOR=18" && set "VERSION_PATCH=0" && set "WEASEL_VERSION=0.18.0" && set "WEASEL_BUILD=1" && set "FILE_VERSION=0.18.0.1" && set "PRODUCT_VERSION=0.18.0.1-custom" && "{4}" f --vs=2022 -a {1} -m release && "{4}" build {5} {6}' -f $dev,$Arch,$boost,$root,$xmake,$rebuildFlag,$Target
   & cmd.exe /d /c $command
   if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
 } finally { Pop-Location }

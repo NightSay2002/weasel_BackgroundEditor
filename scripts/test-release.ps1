@@ -23,6 +23,8 @@ try {
   Check ($verify.WaitForExit(120000)) 'Packed EXE verification finishes'
   if($verify.ExitCode -ne 0){Get-Content -LiteralPath (Join-Path $env:TEMP 'Weasel-BackgroundEditor-package-check.log') -ErrorAction SilentlyContinue | Write-Host}
   Check ($verify.ExitCode -eq 0) 'Packed EXE extracts and validates without installing'
+  $profileScript=Join-Path $state.stage 'WeaselLanguageProfile.ps1'
+  Check ((Get-FileHash $profileScript).Hash -eq (Get-FileHash (Join-Path $root 'WeaselSetup\WeaselLanguageProfile.ps1')).Hash) 'Setup language profile helper matches source'
   $files=@(Get-ChildItem -LiteralPath $state.stage -Recurse -File)
   Check (!($files | Where-Object { $_.FullName -ne (Join-Path $state.stage 'data\quick5.custom.yaml') } | Where-Object { $_.Name -match '\.custom\.yaml$|\.userdb|\.pdb$' -or $_.FullName -match '[\\/](backgrounds|appearance-presets)[\\/]' })) 'Package excludes personal config, private artwork and debug symbols'
   $runtime=Join-Path $scratch 'runtime';$user=Join-Path $scratch 'user'
