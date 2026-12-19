@@ -23,7 +23,7 @@ ShowInstDetails show
 !define MUI_FINISHPAGE_TEXT "從開始功能表開啟 Weasel Background Editor → 外觀設定。$\r$\n$\r$\n請重新開啟正在使用輸入法的應用程式，讓新版元件生效。"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "TradChinese"
-VIProductVersion "0.1.0.0"
+VIProductVersion "0.2.0.0"
 VIAddVersionKey "ProductName" "Weasel Background Editor"
 VIAddVersionKey "FileDescription" "Weasel Background Editor Setup"
 VIAddVersionKey "FileVersion" "${RELEASE_VERSION}"

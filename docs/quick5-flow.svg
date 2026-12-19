@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="420" viewBox="0 0 920 420" role="img" aria-labelledby="title desc">
+  <title id="title">速成輸入示例：你好</title>
+  <desc id="desc">輸入 of 後按 Enter 選你，按 4 選好，按 Backspace 收起聯想。</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#101321"/><stop offset="1" stop-color="#221124"/></linearGradient>
+    <style>text{font-family:"Microsoft JhengHei","Noto Sans CJK TC",sans-serif;fill:#fff} .step{fill:#ff93a8;font-size:17px;font-weight:700;letter-spacing:1px} .key{font-family:Consolas,monospace;font-size:22px;font-weight:bold}.hint{fill:#c5c6db;font-size:18px}.word{font-size:25px}.number{font-size:19px;fill:#bdc3da}</style>
+  </defs>
+  <rect width="920" height="420" rx="22" fill="url(#bg)"/>
+  <g transform="translate(30 0)">
+    <text x="0" y="43" class="step">01   取首尾碼</text>
+    <rect y="64" width="262" height="274" rx="13" fill="#080913" stroke="#484357"/>
+    <text x="20" y="108" font-size="29">人火</text><rect x="83" y="82" width="2" height="30" fill="#ff6385"/>
+    <path d="M16 126h230" stroke="#383749"/>
+    <rect x="11" y="133" width="240" height="38" rx="7" fill="#0a3afa"/><text x="26" y="160" class="number">1.</text><text x="65" y="161" class="word">你</text>
+    <text x="26" y="200" class="number">2.</text><text x="65" y="201" class="word">無</text>
+    <text x="26" y="240" class="number">3.</text><text x="65" y="241" class="word">係</text>
+    <text x="26" y="280" class="number">4.</text><text x="65" y="281" class="word">焦</text>
+    <text x="26" y="320" class="number">5.</text><text x="65" y="321" class="word">僞</text>
+    <text x="131" y="369" text-anchor="middle" class="key">of  ↵</text>
+    <text x="131" y="397" text-anchor="middle" class="hint">按 Enter 選「你」</text>
+  </g>
+  <g transform="translate(328 0)">
+    <text x="0" y="43" class="step">02   選聯想字</text>
+    <rect y="64" width="262" height="274" rx="13" fill="#080913" stroke="#484357"/>
+    <text x="20" y="108" font-size="29">你</text><rect x="54" y="82" width="2" height="30" fill="#ff6385"/>
+    <path d="M16 126h230" stroke="#383749"/>
+    <text x="26" y="160" class="number">1.</text><text x="65" y="161" class="word">哋</text>
+    <text x="26" y="200" class="number">2.</text><text x="65" y="201" class="word">的</text>
+    <text x="26" y="240" class="number">3.</text><text x="65" y="241" class="word">講</text>
+    <rect x="11" y="253" width="240" height="38" rx="7" fill="#0a3afa"/><text x="26" y="280" class="number">4.</text><text x="65" y="281" class="word">好</text>
+    <text x="26" y="320" class="number">5.</text><text x="65" y="321" class="word">仲</text>
+    <text x="131" y="369" text-anchor="middle" class="key">4</text>
+    <text x="131" y="397" text-anchor="middle" class="hint">按 4 選「好」</text>
+  </g>
+  <g transform="translate(626 0)">
+    <text x="0" y="43" class="step">03   完成輸入</text>
+    <rect y="64" width="262" height="274" rx="13" fill="#080913" stroke="#484357"/>
+    <text x="20" y="108" font-size="29">你好</text><rect x="83" y="82" width="2" height="30" fill="#ff6385"/>
+    <path d="M16 126h230" stroke="#383749"/>
+    <path d="M105 225l18 18 36-42" fill="none" stroke="#83e9cb" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="131" y="369" text-anchor="middle" class="key">Backspace</text>
+    <text x="131" y="397" text-anchor="middle" class="hint">收起聯想，保留文字</text>
+  </g>
+</svg>

@@ -24,3 +24,23 @@ Prediction engine: https://github.com/rime/librime-predict at
 `920bd41ebf6f9bf6855d14fbe80212e54e749791`, BSD-3-Clause.
 Its original license is included in `licenses/LICENSE-librime-predict`.
 `librime-predict.patch` records this project's engine modifications.
+
+## Quick5 default profile
+
+- Quick5 schema and supplementary dictionary from [rime-quick](https://github.com/rime/rime-quick/tree/b398117c9bd6c844a3ba9eda19a5ce97308e7d75).
+  See [authors](licenses/AUTHORS-rime-quick) and [LGPL-3.0](licenses/LICENSE-rime-quick).
+- Cangjie base table from [rime-cangjie](https://github.com/rime/rime-cangjie/tree/09f8650c378229eeeb720f8e4a00eccb36175382).
+  See [authors](licenses/AUTHORS-rime-cangjie), [license](licenses/LICENSE-rime-cangjie)
+  and the GPL notice in the dictionary header.
+- The additional quick_hk.tsv table derives from the same pinned Cantonese
+  vocabulary above (CC BY 4.0). For each pair of adjacent BMP Han characters
+  in U+3400..U+9FFF, sum the source frequencies and sort the following
+  characters by descending frequency. The Lua filter appends these choices
+  after the original ranked predictions, skipping duplicates.
+- The release uses [librime 1.13.1](https://github.com/rime/librime/releases/tag/1.13.1)
+  with its bundled Lua and prediction plugins. The custom predictor patch
+  described above is not applied to that binary.
+- The project maintainer supplied and authorized distribution of the cropped
+  [default illustration](defaults/quick5-night.png) in this project and README.
+  The permission covers this use and does not specify a separate reuse license.
+  The full source image is not included.

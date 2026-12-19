@@ -1,5 +1,5 @@
 param(
-  [ValidatePattern('^\d+\.\d+\.\d+(-[a-z0-9.]+)?$')][string]$Version='0.1.0',
+  [ValidatePattern('^\d+\.\d+\.\d+(-[a-z0-9.]+)?$')][string]$Version='0.2.0',
   [string]$SharedDataDir='',
   [string]$NsisPath=''
 )
@@ -9,8 +9,13 @@ if(!$SharedDataDir){$SharedDataDir=Join-Path $root 'output\data'}
 if(!$NsisPath){$NsisPath=Join-Path $root 'deps\nsis-3.12\makensis.exe'}
 $source=(Resolve-Path -LiteralPath $SharedDataDir).Path
 if($source.StartsWith($env:APPDATA,[StringComparison]::OrdinalIgnoreCase)){throw 'Never package live AppData'}
-foreach($name in 'default.yaml','weasel.yaml','luna_pinyin.schema.yaml','luna_pinyin.dict.yaml','essay.txt'){
+foreach($name in 'default.yaml','weasel.yaml','luna_pinyin.schema.yaml','luna_pinyin.dict.yaml','luna_quanpin.schema.yaml','key_bindings.yaml','essay.txt'){
   if(!(Test-Path -LiteralPath (Join-Path $source $name))){throw "Shared data missing $name. Prepare upstream data first."}
+}
+# The minimal upstream build lacks Lua and the predictor. Match the tested x64 engine.
+$engine=Join-Path $root 'output\rime.dll'
+if((Get-FileHash -LiteralPath $engine).Hash -ne '2D8F1BC3737635A11D9FB1BFCA4DC9E70533633930A8A0142A81CA879C39C45B'){
+  throw 'Expected librime 1.13.1 Windows MSVC x64 with Lua and predict. See docs/BUILD.md.'
 }
 $stage=Join-Path $root ("build\release-stage-"+$Version+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
 $dist=Join-Path $root 'dist'
@@ -43,6 +48,7 @@ foreach($name in 'opencc','preview'){
 }
 # Always use this release's base style, not a previous package's copy.
 Copy-Item -LiteralPath (Join-Path $root 'output\data\weasel.yaml') -Destination $data -Force
+& (Join-Path $root 'scripts\stage-quick5.ps1') -DataDir $data
 $sha=(& git -C $root rev-parse HEAD).Trim()
 $utf8=New-Object Text.UTF8Encoding($false)
 $metadata=[ordered]@{version=$Version;sourceCommit=$sha;sourceUrl="https://github.com/NightSay2002/weasel_BackgroundEditor/tree/$sha";architecture='x64';license='GPL-3.0';personalDataIncluded=$false}
